@@ -184,6 +184,31 @@ slot name. The run is the room's from then on: it deals its progression from the
 seed, pays its checks to the room, and keeps playing through a disconnection,
 saying so over the board until it is back.
 
+**A link can fill in the connect screen**, for quick links posted with a room
+or a slot shared on stream. These go after `#` or `?`, and `#` is better for a
+password, since a browser never sends what follows it to the server:
+
+| Parameter  | Meaning |
+|------------|---------|
+| `host`     | The room's address, with its port: `archipelago.gg:38281` |
+| `port`     | The port, if `host` does not already carry one |
+| `name`     | The slot name |
+| `password` | The room's password, if it has one |
+| `connect`  | Join straight away rather than waiting for Connect to be pressed. `connect=0` (or `false`, `no`, `off`) is the same as leaving it out |
+
+```
+https://gems.browsergam.ing/#host=archipelago.gg:38281&name=Player1&connect
+https://gems.browsergam.ing/?host=archipelago.gg&port=38281&name=Player1
+```
+
+The page takes these out of the address bar once it has read them, so a
+password does not stay on screen and a reload does not join again. Anything the
+link leaves out comes from the last room joined on that browser.
+
+A link with `connect` skips the title screen, and that screen's tap is what
+lets some browsers start sound. On Firefox for Android the first swap after
+joining this way can be silent; sound starts with the next one.
+
 ## Where things live
 
 ```
