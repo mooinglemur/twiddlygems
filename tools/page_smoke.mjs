@@ -179,14 +179,31 @@ function stubElement(id) {
 const markup = await readFile(new URL('../web/index.html', import.meta.url), 'utf8');
 const ids = [...markup.matchAll(/\bid="([^"]+)"/g)].map((found) => found[1]);
 assert.ok(ids.length > 20, 'the page markup could not be read, so this proves nothing');
-for (const id of ids) {
-  elements.set(id, stubElement(id));
+const startHidden = [...markup.matchAll(/<[a-z]+\b[^>]*>/g)]
+  .map((tag) => tag[0])
+  .filter((tag) => /\bclass="[^"]*\bhidden\b/.test(tag))
+  .map((tag) => /\bid="([^"]+)"/.exec(tag)?.[1])
+  .filter(Boolean);
+assert.ok(startHidden.includes('overlay'), 'the markup was not read for what starts hidden');
+/// A fresh set of elements, as the page has them before any script has run.
+/// Also how a second boot gets a page that the first one never touched.
+function buildPage() {
+  elements.clear();
+  listeners.clear();
+  for (const id of ids) {
+    elements.set(id, stubElement(id));
+  }
+  canvas = elements.get('board');
+  canvas.parentElement = elements.get('stage');
+  fxSurface = elements.get('fx');
+  fxContext = undefined;
+  // Whatever starts hidden in the markup starts hidden here, so a check that
+  // something was shown is not passed by a stub that never hid it.
+  for (const id of startHidden) {
+    elements.get(id).classList.add('hidden');
+  }
 }
-canvas = elements.get('board');
-canvas.parentElement = elements.get('stage');
-fxSurface = elements.get('fx');
-// The overlay starts hidden in the markup; the stub has to agree.
-elements.get('overlay').classList.add('hidden');
+buildPage();
 
 const documentListeners = new Map();
 globalThis.document = {
@@ -252,10 +269,67 @@ globalThis.window = {
     windowListeners.set(type, list);
   },
 };
+/// Every address the page moved the bar to, newest last.
+const addressesShown = [];
+globalThis.window.history = {
+  replaceState(state, unused, url) {
+    addressesShown.push(String(url));
+  },
+};
 globalThis.ResizeObserver = class {
   observe() {}
   disconnect() {}
 };
+
+/// Every socket the page has opened, newest last.
+const sockets = [];
+/// A room's end of a socket: it opens, and says only what a test tells it to.
+globalThis.WebSocket = class {
+  constructor(url) {
+    this.url = url;
+    this.readyState = 1;
+    this.sent = [];
+    this.listeners = new Map();
+    sockets.push(this);
+    // Opened on the next turn, the way a real one is: the client attaches
+    // its handlers after the constructor returns.
+    queueMicrotask(() => this.fire('open', {}));
+  }
+
+  addEventListener(kind, handler) {
+    this.listeners.set(kind, [...(this.listeners.get(kind) ?? []), handler]);
+  }
+
+  removeEventListener(kind, handler) {
+    this.listeners.set(kind, (this.listeners.get(kind) ?? []).filter((it) => it !== handler));
+  }
+
+  fire(kind, event) {
+    for (const handler of [...(this.listeners.get(kind) ?? [])]) {
+      handler(event);
+    }
+  }
+
+  send(text) {
+    this.sent.push(...JSON.parse(text));
+  }
+
+  close() {
+    this.readyState = 3;
+    this.fire('close', {});
+  }
+
+  /** What the room says back. */
+  deliver(...packets) {
+    this.fire('message', { data: JSON.stringify(packets) });
+  }
+
+  ofKind(cmd) {
+    return this.sent.filter((packet) => packet.cmd === cmd);
+  }
+};
+/** Lets the page's own promises settle before asserting on what it did. */
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 let clock = 0;
 globalThis.performance = { now: () => clock };
@@ -335,15 +409,40 @@ store.set(
   }),
 );
 
-await import(path.resolve('web/js/main.js'));
-
-// boot() is async and pulls in a module graph, so give it real time rather
-// than a fixed number of microtask turns, which raced as soon as another
-// module was added.
-for (let i = 0; i < 400 && pending.length === 0; i += 1) {
-  await new Promise((resolve) => setTimeout(resolve, 5));
+/// Runs the page's script and waits for it to reach its frame loop.
+///
+/// `instance` makes a fresh copy of the module, which is the only way to run
+/// its top level a second time. The modules it imports are shared, which is
+/// harmless: they hold classes, not state.
+async function boot(instance = '') {
+  await import(path.resolve('web/js/main.js') + (instance ? `?${instance}` : ''));
+  // boot() is async and pulls in a module graph, so give it real time rather
+  // than a fixed number of microtask turns, which raced as soon as another
+  // module was added.
+  for (let i = 0; i < 400 && pending.length === 0; i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  assert.ok(pending.length > 0, 'the page never reached its frame loop');
 }
-assert.ok(pending.length > 0, 'the page never reached its frame loop');
+
+/// Throws the running page away and opens it again at another address, the
+/// way following a link to it would. The old page's frames are dropped and
+/// everything it was listening on is replaced, so it can do nothing further.
+async function reopenAt(search, hash, instance) {
+  pending = [];
+  windowListeners.clear();
+  documentListeners.clear();
+  buildPage();
+  globalThis.window.location = {
+    search,
+    hash,
+    pathname: '/index.html',
+    href: `http://localhost/index.html${search}${hash}`,
+  };
+  await boot(instance);
+}
+
+await boot();
 
 function pump(steps) {
   for (let i = 0; i < steps; i += 1) {
@@ -3066,6 +3165,268 @@ let flourish = null;
   assert.ok(flag.children.length > 0, 'the picker opened again and never rewrote the flag');
   assert.ok(!flag.classList.contains('hidden'), 'the picker opened again forgot the goal was done');
   click(overlayButton('Close'), 'the level picker has no way out');
+}
+
+// ---- a room, through the page ---------------------------------------------
+//
+// `ap_smoke` drives the client on its own. This is the other half: the page
+// joining through its own form, and what it does with what the room says.
+
+const { ItemKind } = await import(path.resolve('web/js/engine.js'));
+const GAME = 'Twiddly Gems';
+const SETTINGS_STORE = 'twiddlygems.settings.v1';
+
+/// The handshake, from the room's side, over the newest socket.
+async function letIn(engine) {
+  const socket = sockets.at(-1);
+  socket.deliver({
+    cmd: 'RoomInfo',
+    seed_name: 'page-seed',
+    datapackage_checksums: {},
+    games: [],
+    password: false,
+  });
+  await settle();
+  assert.equal(socket.ofKind('Connect').length, 1, 'the page never asked to be let into the room');
+  socket.deliver({
+    cmd: 'Connected',
+    team: 0,
+    slot: 1,
+    players: [
+      { team: 0, slot: 1, name: 'twiddly', alias: 'twiddly' },
+      { team: 0, slot: 2, name: 'other', alias: 'other' },
+      { team: 0, slot: 3, name: 'third', alias: 'third' },
+    ],
+    slot_info: {
+      1: { name: 'twiddly', game: GAME, type: 1 },
+      2: { name: 'other', game: 'Elsewhere', type: 1 },
+      3: { name: 'third', game: 'Elsewhere', type: 1 },
+    },
+    checked_locations: [],
+    slot_data: { generator: engine.generator, levels: [], options: {} },
+  });
+  await settle();
+  assert.ok(
+    elements.get('connect').classList.contains('hidden'),
+    `the room let us in and the connect screen stayed up: ${elements.get('connect-status').textContent}`,
+  );
+  return socket;
+}
+
+/// What a feed line reads as, whichever way it was put together.
+const lineText = (line) =>
+  line.textContent ||
+  line.children.map((part) => (typeof part === 'string' ? part : part.textContent)).join('');
+const feedLines = () => elements.get('feed').children.map(lineText);
+const notes = () =>
+  elements
+    .get('feed')
+    .children.filter((line) => line.classList.contains('note'))
+    .map(lineText);
+
+/// The settings panel's switch with these words on it, opened from the board.
+function settingsSwitch(name) {
+  dispatch('levels-button', 'click', {});
+  const gear = elements
+    .get('overlay-buttons')
+    .children.find((child) => child.getAttribute?.('aria-label') === 'Settings');
+  click(gear, 'the levels menu has no way into the settings');
+  return elements
+    .get('overlay-switches')
+    .children.find((row) => row.children.some((part) => part.textContent === name));
+}
+
+/// Back out of the settings to the board, the way a player would.
+function backToBoard() {
+  click(overlayButton('Back'), 'the settings have no way back');
+  click(overlayButton('Close'), 'the level picker has no way out');
+}
+
+{
+  const { engine, audio } = window.twiddlygems;
+  dispatch('archipelago-button', 'click');
+  elements.get('connect-host').value = 'localhost:38281';
+  elements.get('connect-slot').value = 'twiddly';
+  dispatch('connect-form', 'submit');
+  await settle();
+  const socket = await letIn(engine);
+  pump(5);
+  assert.deepEqual(notes(), [], 'an unfiltered feed announced itself on the way in');
+
+  // A filler item of ours, by its number in the room.
+  const base = engine.apIdBase;
+  let noise = -1;
+  for (let id = 0; id < 20_000 && noise < 0; id += 1) {
+    if (engine.itemKind(engine.itemAtId(id)) === ItemKind.NOISE) {
+      noise = id;
+    }
+  }
+  assert.ok(noise >= 0, 'no item in the table is a filler noise');
+  const ofOurs = (type, extra = {}) => ({
+    cmd: 'PrintJSON',
+    type,
+    receiving: 1,
+    item: { item: base + noise, location: 1, player: 2, flags: 0 },
+    data: [
+      { type: 'player_id', text: '2' },
+      { text: ` ${type} ` },
+      { type: 'item_id', text: String(base + noise), player: 1, flags: 0 },
+    ],
+    ...extra,
+  });
+  const ofTheirs = (text) => ({
+    cmd: 'PrintJSON',
+    type: 'ItemSend',
+    receiving: 3,
+    item: { item: 99, location: 1, player: 2, flags: 0 },
+    data: [{ text }],
+  });
+
+  // What reached the audio layer, by what kind of sound it was.
+  const heard = [];
+  const realPlay = audio.play;
+  const realSequence = audio.sequence;
+  audio.play = (name, opts) => {
+    heard.push(name);
+    return realPlay.call(audio, name, opts);
+  };
+  audio.sequence = (parts, opts) => {
+    heard.push('figure');
+    return realSequence.call(audio, parts, opts);
+  };
+  const noisesIn = (sounds) => sounds.filter((name) => name !== 'sparkle').length;
+  try {
+    // An item of ours arriving chimes and makes its own noise.
+    socket.deliver(ofOurs('ItemSend'));
+    assert.ok(heard.includes('sparkle'), 'an item of ours arrived without a chime');
+    assert.ok(noisesIn(heard) > 0, 'a filler item arrived and made no noise');
+
+    // A hint naming the same item chimes, because it is about us, and makes no
+    // noise, because nothing arrived.
+    heard.length = 0;
+    socket.deliver(ofOurs('Hint', { found: false }));
+    assert.ok(heard.includes('sparkle'), 'a hint about our item did not chime');
+    assert.equal(noisesIn(heard), 0, `a hint made the noise of the item it named: ${heard}`);
+
+    // Somebody else's find is the room's business and makes no sound here.
+    heard.length = 0;
+    socket.deliver(ofTheirs('other sent something to third'));
+    assert.deepEqual(heard, [], 'somebody else\'s item made a sound here');
+  } finally {
+    audio.play = realPlay;
+    audio.sequence = realSequence;
+  }
+  assert.ok(
+    feedLines().includes('other sent something to third'),
+    'the unfiltered feed dropped somebody else\'s item',
+  );
+
+  // The filter is a room's setting, so it is offered here and not in solo.
+  const filter = settingsSwitch('Only my items in the feed');
+  assert.ok(filter, 'a multiworld was not offered the feed filter');
+  assert.equal(filter.getAttribute('aria-checked'), 'false', 'the feed filter did not default to off');
+  click(filter, 'the feed filter does not respond');
+  assert.equal(
+    JSON.parse(store.get(SETTINGS_STORE)).onlyMine,
+    true,
+    'turning the filter on was not written down',
+  );
+  assert.deepEqual(notes(), [], 'the new mode was announced before the board came back');
+  backToBoard();
+  assert.deepEqual(
+    notes(),
+    ['The feed is showing only your items'],
+    'coming back to the board did not say the feed is filtered',
+  );
+
+  const before = feedLines().length;
+  socket.deliver(ofTheirs('other sent another thing to third'));
+  assert.equal(feedLines().length, before, 'the filtered feed kept somebody else\'s item');
+  socket.deliver(ofOurs('ItemSend'));
+  assert.equal(feedLines().length, before + 1, 'the filtered feed dropped an item of ours');
+  // A join is about whoever joined, so ours is kept and theirs is not.
+  socket.deliver({ cmd: 'PrintJSON', type: 'Join', slot: 2, data: [{ text: 'other joined' }] });
+  socket.deliver({ cmd: 'PrintJSON', type: 'Join', slot: 1, data: [{ text: 'twiddly joined' }] });
+  assert.ok(!feedLines().includes('other joined'), 'the filtered feed kept somebody else joining');
+  assert.ok(feedLines().includes('twiddly joined'), 'the filtered feed dropped us joining');
+
+  // Flicked off and back on is no change, so nothing is said about it.
+  const flicked = settingsSwitch('Only my items in the feed');
+  click(flicked, 'the feed filter does not respond');
+  click(flicked, 'the feed filter does not respond');
+  backToBoard();
+  assert.equal(notes().length, 1, 'a filter switched off and on again announced a change');
+
+  // Off is announced too, and the room comes back.
+  click(settingsSwitch('Only my items in the feed'), 'the feed filter does not respond');
+  backToBoard();
+  assert.equal(
+    notes().at(-1),
+    'The feed is showing everything in the room',
+    'switching the filter off was not announced',
+  );
+  socket.deliver(ofTheirs('other sent a third thing to third'));
+  assert.ok(
+    feedLines().includes('other sent a third thing to third'),
+    'the feed stayed filtered after the filter was switched off',
+  );
+
+  // On again, then out of the room and back in: joining says it is filtered,
+  // first thing in a fresh feed.
+  click(settingsSwitch('Only my items in the feed'), 'the feed filter does not respond');
+  backToBoard();
+  dispatch('levels-button', 'click', {});
+  click(overlayButton('Quit game'), 'the levels menu has no way out of the room');
+  assert.ok(!elements.get('title').classList.contains('hidden'), 'leaving the room went nowhere');
+  dispatch('archipelago-button', 'click');
+  dispatch('connect-form', 'submit');
+  await settle();
+  await letIn(engine);
+  assert.deepEqual(
+    feedLines(),
+    ['The feed is showing only your items'],
+    'joining with the filter on did not open the feed by saying so',
+  );
+  dispatch('levels-button', 'click', {});
+  click(overlayButton('Quit game'), 'the levels menu has no way out of the room');
+}
+
+// ---- a room named by the link ---------------------------------------------
+//
+// Read once, as the page opens, so each case is a page opened afresh.
+{
+  // Filled in and left for the player to press Connect. The page's own key in
+  // the query string stays; the room's are taken out of the address bar.
+  const opened = sockets.length;
+  await reopenAt('?debug&host=localhost&port=38281&name=linked', '', 'fill');
+  assert.equal(
+    addressesShown.at(-1),
+    '/index.html?debug',
+    'the address bar was not tidied of the room, or lost a key that was not the room\'s',
+  );
+  assert.ok(elements.get('title').classList.contains('hidden'), 'a link naming a room opened on the title');
+  assert.ok(!elements.get('connect').classList.contains('hidden'), 'a link naming a room did not open the connect screen');
+  assert.equal(elements.get('connect-host').value, 'localhost:38281', 'the link\'s host and port were not joined into one address');
+  assert.equal(elements.get('connect-slot').value, 'linked');
+  assert.equal(sockets.length, opened, 'a link that did not ask to connect connected anyway');
+
+  // In the fragment, with a password, and asking to join.
+  await reopenAt('?debug', '#host=localhost:38281&name=linked&password=pw&connect', 'join');
+  assert.equal(addressesShown.at(-1), '/index.html?debug', 'the password was left in the address bar');
+  assert.equal(sockets.length, opened + 1, 'a link asking to connect did not');
+  await settle();
+  const { engine } = window.twiddlygems;
+  const socket = await letIn(engine);
+  const asked = socket.ofKind('Connect')[0];
+  assert.equal(asked.name, 'linked', 'the link\'s slot was not the one asked for');
+  assert.equal(asked.password, 'pw', 'the link\'s password was not the one given');
+  assert.equal(elements.get('app').getAttribute('aria-hidden'), null, 'a link that joined left the board hidden');
+  // The filter was left on above, and is kept across opening the page again.
+  assert.deepEqual(
+    notes(),
+    ['The feed is showing only your items'],
+    'the feed filter was forgotten when the page was opened again',
+  );
 }
 
 console.log(
