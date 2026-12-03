@@ -858,7 +858,9 @@ async function boot() {
       // rather than off the engine's item event, for the same reason the feed
       // line is: a reconnection replays every item the room ever sent us, and
       // through the events that would be a wall of noises about nothing.
-      if (message.itemId !== null && message.itemId !== undefined) {
+      // Only an arrival makes the noise; a hint names an item it has not sent.
+      const arrived = message.type === 'ItemSend' || message.type === 'ItemCheat';
+      if (arrived && message.itemId !== null && message.itemId !== undefined) {
         playNoise(engine.itemAtId(message.itemId));
       }
     }
