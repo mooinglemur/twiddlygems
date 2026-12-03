@@ -286,6 +286,14 @@ class TwiddlyGemsWorld(World):
             return int(FromOption.from_dict(count).resolve(self))
         return int(count)
 
+    def _needed(self, item: dict[str, Any], count: int) -> int:
+        """How many of an item's copies the rules can ask for: all of them,
+        except for an item carrying spares on top of what is needed."""
+        spec = item["count"]
+        if isinstance(spec, dict) and "spare_percent" in spec:
+            return min(count, int(spec["needed"]))
+        return count
+
     def _ladder(self, count: dict[str, Any]) -> int:
         """How many progressive level unlocks this run's pool holds.
 
@@ -299,9 +307,16 @@ class TwiddlyGemsWorld(World):
         return needed + (needed * percent + 50) // 100
 
     def create_items(self) -> None:
-        pool = [
-            self.create_item(item["name"]) for item in ITEMS for _ in range(self._count(item))
-        ]
+        pool = []
+        for item in ITEMS:
+            count = self._count(item)
+            for copy in range(count):
+                made = self.create_item(item["name"])
+                # A spare level unlock, past what opens the whole ladder, opens
+                # nothing the rules ask for, so it is useful, not progression.
+                if copy >= self._needed(item, count):
+                    made.classification = ItemClassification.useful
+                pool.append(made)
         # A world submits as many items as it has locations. The game has more
         # places to look than things to find, which is the shape that leaves
         # room for other worlds' items, and here it means topping up with

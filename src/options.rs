@@ -512,11 +512,11 @@ pub static SETTINGS: &[Setting] = &[
         // item: thirteen levels want twelve unlocks, and a fifth of twelve is
         // 2.4, which is two spares.
         //
-        // Why have spares at all: the last unlock is the deepest thing in the
-        // world, so a fill that has to place exactly as many as the ladder
-        // needs has no slack at the bottom of it. Spares also mean a hint
+        // Why have spares at all: in play any copy opens the next level, so a
+        // player can reach the top before logic says they can, and a hint
         // pointing at "Progressive Level Unlock" is worth acting on more than
-        // once. The ceiling is a doubling, which is past useful and cheap to
+        // once. The apworld classes the spares as useful, since no rule needs
+        // them. The ceiling is a doubling, which is past useful and cheap to
         // allow.
         kind: Kind::Range { low: 0, high: 100, step: 5 },
         default: 20,

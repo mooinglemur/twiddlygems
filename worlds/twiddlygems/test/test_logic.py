@@ -1,6 +1,6 @@
 """What the rules promise, asked of Archipelago's own state machine."""
 
-from BaseClasses import CollectionState, LocationProgressType, PlandoOptions
+from BaseClasses import CollectionState, ItemClassification, LocationProgressType, PlandoOptions
 from Options import ExcludeLocations
 
 from . import TwiddlyGemsTestBase
@@ -621,6 +621,13 @@ class TestTheLadderOpensByItem(TwiddlyGemsTestBase):
             if name.name == "Progressive Level Unlock"
         ]
         self.assertEqual(len(held), self.world._count(item))
+        # The ladder's own are progression; the spares open nothing the rules
+        # ask for, so they are useful.
+        self.assertEqual(sum(1 for copy in held if copy.advancement), needed)
+        self.assertEqual(
+            sum(1 for copy in held if copy.classification == ItemClassification.useful),
+            len(held) - needed,
+        )
 
     def test_a_seed_is_still_finishable(self) -> None:
         self.assertBeatable(False)
