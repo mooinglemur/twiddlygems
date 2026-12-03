@@ -136,10 +136,9 @@ impl Default for Options {
 /// What finishing means.
 ///
 /// Worth choosing rather than fixing, because the two ends of this are very
-/// different games. The order is how much each asks for, easiest first, and
-/// the numbers follow it: they are what a save records and what the generated
-/// rules switch on, so they and the choices in [`SETTINGS`] are one list said
-/// twice and have to stay in step.
+/// different games. The numbers are what a save records and what the generated
+/// rules switch on, so they and the choices in [`SETTINGS`] have to agree, and
+/// a new goal takes the next number. [`SETTINGS`] lists them easiest first.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Goal {
     /// Simply get to the end of the ladder. On a ladder that opens by
@@ -154,6 +153,11 @@ pub enum Goal {
     GoldOnLastLevel,
     /// Gold on every level, which is the whole game.
     GoldOnEveryLevel,
+    /// Silver on the last level: more than clearing it, without the grind of
+    /// gold.
+    SilverOnLastLevel,
+    /// Silver on every level.
+    SilverOnEveryLevel,
 }
 
 impl Goal {
@@ -163,6 +167,8 @@ impl Goal {
             Goal::ClearEveryLevel => 1,
             Goal::GoldOnLastLevel => 2,
             Goal::GoldOnEveryLevel => 3,
+            Goal::SilverOnLastLevel => 4,
+            Goal::SilverOnEveryLevel => 5,
         }
     }
 
@@ -172,6 +178,8 @@ impl Goal {
             1 => Some(Goal::ClearEveryLevel),
             2 => Some(Goal::GoldOnLastLevel),
             3 => Some(Goal::GoldOnEveryLevel),
+            4 => Some(Goal::SilverOnLastLevel),
+            5 => Some(Goal::SilverOnEveryLevel),
             _ => None,
         }
     }
@@ -415,6 +423,9 @@ pub static SETTINGS: &[Setting] = &[
         kind: Kind::Choice(&[
             Choice { key: "clear_last_level", label: "Clear the last level", value: 0 },
             Choice { key: "clear_every_level", label: "Clear every level", value: 1 },
+            // Listed by how much each asks for; numbered in the order added.
+            Choice { key: "silver_on_last_level", label: "Silver on the last level", value: 4 },
+            Choice { key: "silver_on_every_level", label: "Silver on every level", value: 5 },
             Choice { key: "gold_on_last_level", label: "Gold on the last level", value: 2 },
             Choice { key: "gold_on_every_level", label: "Gold on every level", value: 3 },
         ]),
@@ -757,6 +768,6 @@ mod tests {
                 choice.key,
             );
         }
-        assert_eq!(choices.len(), 4, "a goal was added without being offered, or the other way");
+        assert_eq!(choices.len(), 6, "a goal was added without being offered, or the other way");
     }
 }

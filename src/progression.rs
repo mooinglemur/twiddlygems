@@ -1031,6 +1031,8 @@ pub fn goal(levels: usize) -> Requirement {
         when(Goal::ClearEveryLevel, every(Location::LevelClear)),
         when(Goal::GoldOnLastLevel, Requirement::Reached(Location::LevelGold(last))),
         when(Goal::GoldOnEveryLevel, every(Location::LevelGold)),
+        when(Goal::SilverOnLastLevel, Requirement::Reached(Location::LevelSilver(last))),
+        when(Goal::SilverOnEveryLevel, every(Location::LevelSilver)),
     ])
 }
 
@@ -2005,7 +2007,12 @@ mod tests {
         let ladder = 13;
         let seed = fill_seed(3);
         let base = solo_placement(ladder, seed, &Options::default());
-        for goal in [Goal::ClearLastLevel, Goal::ClearEveryLevel, Goal::GoldOnEveryLevel] {
+        for goal in [
+            Goal::ClearLastLevel,
+            Goal::ClearEveryLevel,
+            Goal::SilverOnEveryLevel,
+            Goal::GoldOnEveryLevel,
+        ] {
             let options = Options { goal, ..Options::default() };
             assert_eq!(
                 solo_placement(ladder, seed, &options),
@@ -2355,7 +2362,7 @@ mod tests {
 
     /// Past this many values a choice is sampled rather than swept whole. See
     /// [`setups`].
-    const SWEPT_WHOLE: usize = 4;
+    const SWEPT_WHOLE: usize = 6;
 
     fn setups() -> Vec<Options> {
         let mut all = vec![Options::default()];
@@ -2364,8 +2371,8 @@ mod tests {
             // is sampled at its ends and its default rather than swept: the
             // ends are where a setting goes wrong, and a full sweep of every
             // combination turns this from a check into a sit-down. A short
-            // choice is swept whole, because the goal's four values each pick
-            // a different branch of the completion rule and all four have to
+            // choice is swept whole, because the goal's six values each pick
+            // a different branch of the completion rule and all six have to
             // be walked.
             let mut values: Vec<u32> = match setting.kind {
                 // Left where it is, and it decides nothing these checks are
@@ -3518,7 +3525,7 @@ mod tests {
 
     #[test]
     fn every_goal_is_a_goal_a_run_can_reach_and_only_under_its_own_setting() {
-        // One rule covers all four goals, and which branch is live is decided
+        // One rule covers every goal, and which branch is live is decided
         // by the setting when the rule is evaluated rather than when it was
         // written. So two things have to hold: a run that has reached
         // everything has finished, whichever goal it chose, and a run that has
@@ -3562,6 +3569,22 @@ mod tests {
             !finished.met(&held, &cleared, &options),
             "a ladder cleared without golds counted as gold on the last level",
         );
+        assert!(options.set(goal_at, Goal::SilverOnLastLevel.value()));
+        assert!(
+            !finished.met(&held, &cleared, &options),
+            "a ladder cleared without silvers counted as silver on the last level",
+        );
+
+        // Silver is its own branch, not gold's: every silver without a gold
+        // finishes a silver run and not a gold one.
+        let mut silvered = Reached::none(levels);
+        for index in 0..levels {
+            silvered.add(Location::LevelSilver(index));
+        }
+        assert!(options.set(goal_at, Goal::SilverOnEveryLevel.value()));
+        assert!(finished.met(&held, &silvered, &options), "every silver did not finish a silver run");
+        assert!(options.set(goal_at, Goal::GoldOnEveryLevel.value()));
+        assert!(!finished.met(&held, &silvered, &options), "every silver finished a gold run");
     }
 
     #[test]

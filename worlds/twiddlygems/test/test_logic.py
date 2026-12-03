@@ -770,6 +770,36 @@ class TestClearingIsTheGoalOnAnItemLadder(TwiddlyGemsTestBase):
         self.assertBeatable(True)
 
 
+class TestSilverOnTheLastLevelIsTheGoal(TwiddlyGemsTestBase):
+    """Silver asks for the level's clear and the five specials, nothing more."""
+
+    options = {"goal": "silver_on_last_level"}
+
+    def test_the_ladder_and_the_specials_are_what_it_asks_for(self) -> None:
+        self.assertBeatable(False)
+        self.collect_by_name(LADDER)
+        self.assertBeatable(False)
+        self.collect_by_name(UNLOCKS)
+        self.assertTrue(self.can_reach_location(f"Level {len(LEVELS)} Silver"))
+        self.assertBeatable(True)
+
+
+class TestSilverEverywhereIsTheGoal(TwiddlyGemsTestBase):
+    """Every level's silver, which wants no level's moves upgrade, unlike gold."""
+
+    options = {"goal": "silver_on_every_level"}
+
+    def test_it_wants_no_moves_upgrades(self) -> None:
+        self.collect_by_name(LADDER)
+        self.assertBeatable(False)
+        self.collect_by_name(UNLOCKS)
+        self.assertBeatable(True)
+        self.assertFalse(
+            self.can_reach_location(f"Level {len(LEVELS)} Gold"),
+            "gold was reachable without the moves upgrade, so this shows nothing about silver",
+        )
+
+
 class TestGoldEverywhereIsTheGoal(TwiddlyGemsTestBase):
     """And the other end, which wants everything the world has."""
 
