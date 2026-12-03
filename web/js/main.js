@@ -857,6 +857,31 @@ async function boot() {
     }
   };
 
+  /// A location the room had checked for the player, now earned by playing.
+  /// Without this line, earning one would look like nothing happening.
+  const logEarned = (events) => {
+    for (const event of events) {
+      if (event.kind !== EventKind.EARNED) {
+        continue;
+      }
+      const name = engine.locationNames[event.color | (event.special << 8)];
+      if (name) {
+        hud.logNote(`You earned ${name} yourself (it had been collected)`);
+      }
+    }
+  };
+
+  /// An item that waited on a location the player has just earned.
+  const onReleased = (id) => {
+    const index = engine.itemAtId(id);
+    const name = engine.itemNames[index];
+    if (name) {
+      hud.logNote(`${name} is yours now`);
+    }
+    audio.play('sparkle');
+    playNoise(index);
+  };
+
   /// Something the room said, which in a multiworld is the whole of the feed.
   const onSaid = (message) => {
     if (mode !== 'multiworld' || !WORTH_SAYING.has(message.type)) {
@@ -875,8 +900,9 @@ async function boot() {
       // line is: a reconnection replays every item the room ever sent us, and
       // through the events that would be a wall of noises about nothing.
       // Only an arrival makes the noise; a hint names an item it has not sent.
+      // One held until the player earns its location makes its noise then.
       const arrived = message.type === 'ItemSend' || message.type === 'ItemCheat';
-      if (arrived && message.itemId !== null && message.itemId !== undefined) {
+      if (arrived && !message.withheld && message.itemId !== null && message.itemId !== undefined) {
         playNoise(engine.itemAtId(message.itemId));
       }
     }
@@ -898,6 +924,7 @@ async function boot() {
     playEvents(events);
     feelEvents(events);
     logItems(events);
+    logEarned(events);
   };
 
   let hintAt = performance.now() + HINT_DELAY_MS;
@@ -1235,7 +1262,7 @@ async function boot() {
     hud.showLink('');
   };
 
-  client = new ArchipelagoClient(engine, { onFeed: onSaid, onState: onLinkState });
+  client = new ArchipelagoClient(engine, { onFeed: onSaid, onState: onLinkState, onReleased });
 
   /// Leaves the room and puts the solo run back, which was never disturbed.
   const leaveMultiworld = () => {

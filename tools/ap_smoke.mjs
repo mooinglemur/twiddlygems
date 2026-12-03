@@ -18,7 +18,7 @@
 import { readFile } from 'node:fs/promises';
 import assert from 'node:assert/strict';
 
-import { loadEngine, Consumable } from '../web/js/engine.js';
+import { loadEngine, Consumable, EventKind } from '../web/js/engine.js';
 import {
   ArchipelagoClient,
   ClientStatus,
@@ -162,7 +162,14 @@ const ROOM = { host: 'localhost', port: 38281, slot: 'twiddly' };
  * Every socket it opens is kept, because a reconnection is a second one and
  * what the client said over which of them is the whole question in places.
  */
-async function joinARoom({ cache = new MemoryCache(), feed = [], over = {}, options = {}, watching } = {}) {
+async function joinARoom({
+  cache = new MemoryCache(),
+  feed = [],
+  over = {},
+  options = {},
+  watching,
+  onReleased,
+} = {}) {
   const engine = await loadEngine('unused', 20260920);
   const sockets = [];
   const client = new ArchipelagoClient(engine, {
@@ -174,6 +181,7 @@ async function joinARoom({ cache = new MemoryCache(), feed = [], over = {}, opti
     },
     onFeed: (said) => feed.push(said),
     ...(watching ? { watching } : {}),
+    ...(onReleased ? { onReleased } : {}),
   });
   await client.connect(ROOM);
   await letUsIn(client, sockets, engine, over, options);
@@ -450,6 +458,10 @@ assert.equal(roomFromLink('?name=P&connect=1', '').connect, true);
 // that never played it. The goal is a rule over the locations a run has
 // reached, so that run has finished, and the room has to be told: a player
 // whose goal nobody sends is one the multiworld waits on forever.
+//
+// That is a run that counts every check: a seed that does not name
+// `earned_progress_only`, which is how a generator 1 seed reads. The other
+// way is the section after this one.
 {
   // Clearing the last level, which is the goal that one location settles.
   const { engine, client, socket } = await joinARoom({ options: { goal: 0 } });
@@ -471,6 +483,136 @@ assert.equal(roomFromLink('?name=P&connect=1', '').connect, true);
     client.poll();
   }
   assert.equal(told().length, 1, 'the goal went out again on every frame');
+}
+
+// ---- only what the player earned counts ------------------------------------
+//
+// The same room as above, under `earned_progress_only`: a location the room
+// checked for the player is not progress, and an item of their own sitting in
+// one waits until they earn it.
+{
+  const released = [];
+  const feed = [];
+  const options = { earned_progress_only: 1, goal: 0, progressive_levels: 0 };
+  const { engine, client, socket, sockets } = await joinARoom({
+    feed,
+    options,
+    onReleased: (id) => released.push(id),
+  });
+  const EARNED_KEY = `${GAME}_earned_0_1`;
+  const SPENT_ROCKETS = `${GAME}_spent_${Consumable.ROCKET}_0_1`;
+  const told = () =>
+    socket.ofKind('StatusUpdate').filter((packet) => packet.status === ClientStatus.GOAL);
+  assert.ok(engine.earnedOnly, 'the setting did not reach the run');
+  assert.ok(
+    socket.ofKind('Get').some((packet) => packet.keys.includes(EARNED_KEY)),
+    'the run never asked the room what it had earned',
+  );
+  assert.ok(
+    socket.ofKind('SetNotify').some((packet) => packet.keys.includes(EARNED_KEY)),
+    'another window earning something would go unnoticed',
+  );
+
+  // The room collects the first and last levels' clears.
+  const last = engine.levelCount - 1;
+  socket.deliver({ cmd: 'RoomUpdate', checked_locations: [AP + 0, AP + last] });
+  await settle();
+  assert.equal(engine.unlocked, 1, 'a collected clear opened the ladder');
+  assert.equal(engine.levelMarks(0), 0, 'a collected clear shows as taken');
+  assert.ok(!engine.goalMet, 'a collected last level finished the run');
+  client.poll();
+  assert.equal(told().length, 0, 'the room was told of a goal nobody played');
+
+  // Three rockets: one of ours from a collected location of ours, one of ours
+  // from a location earned in an earlier visit, one found in another world.
+  const ownCollected = { item: ITEM.ROCKET, location: AP + 0, player: 1, flags: 0 };
+  const ownEarnedBefore = { item: ITEM.ROCKET, location: AP + 5, player: 1, flags: 0 };
+  const fromElsewhere = { item: ITEM.ROCKET, location: 77, player: 2, flags: 0 };
+  socket.deliver({ cmd: 'ReceivedItems', index: 0, items: [ownCollected, ownEarnedBefore, fromElsewhere] });
+  socket.deliver({ cmd: 'Retrieved', keys: { [SPENT_ROCKETS]: 0, [EARNED_KEY]: [AP + 5] } });
+  await settle();
+  assert.equal(
+    engine.consumables(Consumable.ROCKET),
+    2,
+    'what the room kept of earlier play, or another world\'s find, did not arrive; or a collected one did',
+  );
+  assert.deepEqual(released, [], 'something earned on an earlier visit was announced as news');
+
+  // The room's message about the collected one makes no noise yet.
+  const message = (item) => ({
+    cmd: 'PrintJSON',
+    type: 'ItemSend',
+    receiving: 1,
+    item,
+    data: [{ text: 'found' }],
+  });
+  socket.deliver(message(ownCollected), message(fromElsewhere));
+  await settle();
+  assert.equal(feed.at(-2).withheld, true, 'a held item\'s message was not marked as held');
+  assert.equal(feed.at(-1).withheld, false, 'another world\'s find was marked as held');
+
+  // Now the player clears the first level themselves.
+  engine.forceClear();
+  const kinds = [];
+  for (let i = 0; i < 600 && !engine.earned.includes(0); i += 1) {
+    engine.update(16);
+    kinds.push(...engine.drainEvents().map((event) => event.kind));
+    client.poll();
+  }
+  assert.ok(engine.earned.includes(0), 'clearing the level did not earn its clear');
+  assert.ok(kinds.includes(EventKind.EARNED), 'earning a collected clear said nothing');
+  client.poll();
+  assert.deepEqual(released, [ITEM.ROCKET - AP], 'the item waiting on the clear was not handed over');
+  assert.equal(engine.consumables(Consumable.ROCKET), 3, 'the released rocket is not in hand');
+  assert.equal(engine.unlocked, 2, 'earning the clear did not open the next level');
+  assert.equal(engine.levelMarks(0) & 1, 1, 'the earned clear does not show');
+  const kept = socket.ofKind('Set').filter((packet) => packet.key === EARNED_KEY);
+  assert.ok(kept.length > 0, 'the room was never told what was earned');
+  assert.ok(
+    kept.every((packet) => packet.operations[0].operation === 'update' && Array.isArray(packet.default)),
+    'earned locations were not added to a set',
+  );
+  assert.ok(
+    kept.flatMap((packet) => packet.operations[0].value).includes(AP + 0),
+    'the earned clear never reached the room',
+  );
+
+  // A new connection tells the room the whole set again, which covers anything
+  // earned while the socket was down.
+  await client.connect(ROOM);
+  const again = await letUsIn(client, sockets, engine, {}, options);
+  const resent = again
+    .ofKind('Set')
+    .filter((packet) => packet.key === EARNED_KEY)
+    .flatMap((packet) => packet.operations[0].value);
+  assert.ok(
+    resent.includes(AP + 0) && resent.includes(AP + 5),
+    `a new connection did not tell the room everything earned: ${resent}`,
+  );
+
+  // Another window on the slot earns the last level: the run has finished.
+  again.deliver({ cmd: 'SetReply', key: EARNED_KEY, value: [AP + 0, AP + 5, AP + last] });
+  await settle();
+  assert.ok(engine.goalMet, 'a last level earned in another window did not finish the run');
+  client.poll();
+  const goal = again.ofKind('StatusUpdate').filter((packet) => packet.status === ClientStatus.GOAL);
+  assert.equal(goal.length, 1, 'the earned goal was never reported');
+}
+
+// A seed from before the setting existed plays as it always did.
+{
+  const { engine, client, socket } = await joinARoom({
+    over: { slot_data: { generator: 1, levels: [], options: { goal: 0 } } },
+  });
+  assert.equal(client.state, State.PLAYING, 'a seed from the first published apworld was refused');
+  assert.ok(!engine.earnedOnly, 'a seed that never named the setting got it anyway');
+  assert.ok(
+    !socket.ofKind('Get').some((packet) => packet.keys.some((key) => key.includes('_earned_'))),
+    'a run that counts every check asked what it had earned',
+  );
+  socket.deliver({ cmd: 'RoomUpdate', checked_locations: [AP + engine.levelCount - 1] });
+  await settle();
+  assert.ok(engine.goalMet, 'a collected goal on an old seed did not count');
 }
 
 // ---- a trap goes off once, however many times it is sent ------------------
@@ -726,5 +868,6 @@ console.log(
   'ap ok: handshake, datapackage cache, resync, spent items, checks sent once, ' +
     'traps spring once, spends queued while down, a hidden tab holds its retry, ' +
     'a cleared ladder comes back open, a goal the room handed over is reported, ' +
-    'unknown generator refused',
+    'only earned progress counts and collected items wait for it, ' +
+    'a generator 1 seed counts every check, unknown generator refused',
 );

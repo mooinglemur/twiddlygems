@@ -713,7 +713,10 @@ pub const AP_ID_BASE: u32 = 7_477_000;
 /// have never heard of. What cannot happen without moving this number is
 /// renaming an item, renumbering one, cutting one from the middle of a list,
 /// or changing what a setting means.
-pub const GENERATOR: u32 = 1;
+///
+/// **2 adds `earned_progress_only`.** The tables did not move, so a 1 seed is
+/// still played; it just predates the setting, and is played without it.
+pub const GENERATOR: u32 = 2;
 
 /// Which generations this build of the game can play.
 ///
@@ -725,7 +728,7 @@ pub const GENERATOR: u32 = 1;
 /// to rules it does not have: every id would still be a number and every
 /// setting would still be an integer, and the run would simply be somebody
 /// else's game. So an unknown version is refused at the door.
-pub const PLAYABLE_GENERATORS: &[u32] = &[GENERATOR];
+pub const PLAYABLE_GENERATORS: &[u32] = &[1, GENERATOR];
 
 /// Whether this build can play a seed that generator made.
 pub fn plays_generator(version: u32) -> bool {
@@ -1889,7 +1892,7 @@ fn expand(
 mod tests {
     use super::*;
     use crate::level::Objective;
-    use crate::options::{setting_index, Kind, SETTINGS, TRAP_PERCENT};
+    use crate::options::{setting_index, Kind, EARNED_PROGRESS_ONLY, SETTINGS, TRAP_PERCENT};
     use crate::rules::Rules;
 
     /// A level with a move budget and an upgrade, for the arithmetic below.
@@ -2372,6 +2375,8 @@ mod tests {
                 // to prove that. `a_run_full_of_traps_still_places_everything`
                 // covers the one thing that could go wrong.
                 _ if setting.key == TRAP_PERCENT => vec![setting.default],
+                // Decides what a client counts, never what a seed holds.
+                _ if setting.key == EARNED_PROGRESS_ONLY => vec![setting.default],
                 Kind::Range { low, high, .. } => vec![low, setting.default, high],
                 // Both of them, always: two is a handful.
                 Kind::Toggle => vec![0, 1],
@@ -3397,6 +3402,9 @@ mod tests {
             !plays_generator(0),
             "a seed from before the first published build is playable, which it must not be",
         );
+        // Seeds from the first published apworld are still being rolled, and
+        // nothing about their tables changed since.
+        assert!(plays_generator(1), "a seed from the first published apworld is refused");
         // Older ones are a list rather than everything below the current
         // number, because supporting one is a claim about having the code to
         // read it. Whatever the list says, it has to be deliberate.

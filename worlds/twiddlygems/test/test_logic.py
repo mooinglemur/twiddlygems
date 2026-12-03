@@ -818,6 +818,9 @@ class TestWhatTheGameIsTold(TwiddlyGemsTestBase):
         sent = self.world.fill_slot_data()["options"]
         self.assertEqual(sent["goal"], self.world.options.goal.value)
         self.assertEqual(sent["progressive_levels"], 1, "the default is an item ladder")
+        # Sent always, because a seed that leaves it out is read as one rolled
+        # before it existed, and played with every check counting.
+        self.assertEqual(sent["earned_progress_only"], 1, "the default counts only earned progress")
         # And the weights, which are one option here and four settings there.
         self.assertEqual(sent["rocket"], 50)
         self.assertEqual(sent["rocket_cluster"], 50)

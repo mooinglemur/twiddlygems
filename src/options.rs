@@ -88,6 +88,15 @@ pub struct Options {
     /// four at nothing is the one special case, and it means what it says:
     /// a run with no bonus items in it at all.
     pub inventory_weights: [u32; INVENTORY_KINDS],
+    /// Whether only what the player did counts, in a multiworld.
+    ///
+    /// On, a location another player's `!collect` (or this player's own,
+    /// before finishing) checks is not progress: the marks, the ladder and the
+    /// goal read what this player earned, and an item of this player's own
+    /// sitting in such a location waits until they earn it. Off, a checked
+    /// location counts however it came to be checked. Means nothing in solo,
+    /// where there is nobody else to check anything.
+    pub earned_progress_only: u32,
 }
 
 /// How many kinds of bonus item there are to weigh.
@@ -119,6 +128,7 @@ impl Default for Options {
             // yaml usually carries, and a player reaching for this wants room
             // to move in both directions from where it started.
             inventory_weights: [50; INVENTORY_KINDS],
+            earned_progress_only: 1,
         }
     }
 }
@@ -184,6 +194,7 @@ impl Options {
             SPARE_UNLOCKS => Some(self.spare_unlocks),
             EXCLUDE_GOLD_AND_SILVER => Some(self.exclude_gold_and_silver),
             TRAP_PERCENT => Some(self.trap_percent),
+            EARNED_PROGRESS_ONLY => Some(self.earned_progress_only),
             key => weight_at(key).map(|slot| self.inventory_weights[slot]),
         }
     }
@@ -203,6 +214,7 @@ impl Options {
             SPARE_UNLOCKS => self.spare_unlocks = value,
             EXCLUDE_GOLD_AND_SILVER => self.exclude_gold_and_silver = value,
             TRAP_PERCENT => self.trap_percent = value,
+            EARNED_PROGRESS_ONLY => self.earned_progress_only = value,
             GOAL => match Goal::from_value(value) {
                 Some(goal) => self.goal = goal,
                 None => return false,
@@ -236,6 +248,8 @@ pub const TRAP_PERCENT: &str = "trap_percent";
 /// yamls that carry none of the comments here, including the ones an options
 /// generator writes, so it has to say what it means on its own.
 pub const EXCLUDE_GOLD_AND_SILVER: &str = "exclude_gold_and_silver";
+/// The key of the setting that decides [`Options::earned_progress_only`].
+pub const EARNED_PROGRESS_ONLY: &str = "earned_progress_only";
 
 /// What a yaml calls the four weights together. See [`Kind::Weight`].
 pub const INVENTORY_CHANCE: &str = "inventory_item_chance";
@@ -561,6 +575,19 @@ pub static SETTINGS: &[Setting] = &[
         about: "How likely a bonus item is a rocket cluster.",
         kind: Kind::Weight { group: INVENTORY_CHANCE },
         default: 50,
+        on_screen: false,
+    },
+    // Off the solo screen, because solo has nobody else to check anything and
+    // the setting would change nothing there.
+    Setting {
+        key: EARNED_PROGRESS_ONLY,
+        label: "Earned progress only",
+        about: "On: a location checked for you by !collect does not count \
+                toward your goal, your level marks or opening the ladder, and \
+                your own items in it wait until you earn it by playing. Off: \
+                a checked location counts however it was checked.",
+        kind: Kind::Toggle,
+        default: 1,
         on_screen: false,
     },
     // A level's moves upgrade has no setting of its own yet. Each level

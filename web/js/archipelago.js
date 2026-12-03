@@ -95,6 +95,21 @@ function spentKey(team, slot, kind) {
 }
 
 /**
+ * Where the room keeps the locations this slot earned by playing, as a list of
+ * location ids, under `earned_progress_only`. Added to with `update`, which
+ * the server treats as a set union on a list.
+ */
+function earnedKey(team, slot) {
+  return `${GAME}_earned_${team}_${slot}`;
+}
+
+/**
+ * What a seed means by a setting it does not name: one rolled before the
+ * setting existed, played the way it was then.
+ */
+const BEFORE_THE_SETTING = { earned_progress_only: 0 };
+
+/**
  * Remembers each game's half of the datapackage between visits.
  *
  * Worth caching because it is the one big thing a server sends: every item and
@@ -325,6 +340,9 @@ export class ArchipelagoClient {
     this.cache = handlers.cache ?? new DataPackageCache();
     this.onFeed = handlers.onFeed ?? (() => {});
     this.onState = handlers.onState ?? (() => {});
+    /// Called with the engine's id of an item that waited on a location the
+    /// player has just earned. See `releaseEarned`.
+    this.onReleased = handlers.onReleased ?? (() => {});
     this.watching = handlers.watching ?? watchingHere;
     this.base = engine.apIdBase;
     this.state = State.OFFLINE;
@@ -375,6 +393,14 @@ export class ArchipelagoClient {
     this.sentUpTo = 0;
     this.toldThemWeWon = false;
     this.error = null;
+    /// This slot's own items from its own locations that the room checked
+    /// for it, held back until the player earns the location, by the engine's
+    /// location id. Only under `earned_progress_only`. See `onReceivedItems`.
+    this.withheld = new Map();
+    /// How far into the engine's earned list the room has been told, and how
+    /// far this client has looked for something to release.
+    this.earnedSentUpTo = 0;
+    this.earnedSeen = 0;
   }
 
   // ---- the connection ----
@@ -739,7 +765,7 @@ export class ArchipelagoClient {
     const settings = packet.slot_data?.options ?? {};
     this.engine.setRemote(true);
     for (const option of this.engine.options) {
-      const wanted = settings[option.key];
+      const wanted = settings[option.key] ?? BEFORE_THE_SETTING[option.key];
       if (Number.isInteger(wanted)) {
         this.engine.setOption(option.index, wanted);
       }
@@ -787,6 +813,7 @@ export class ArchipelagoClient {
     // Last: everything this run has checked, in one go. The one full send per
     // connection, which covers whatever was checked while the socket was down.
     this.syncChecks();
+    this.syncEarned();
     this.send({ cmd: 'StatusUpdate', status: ClientStatus.PLAYING });
   }
 
@@ -823,6 +850,7 @@ export class ArchipelagoClient {
     if (whole) {
       this.engine.forgetItems();
       this.received.clear();
+      this.withheld.clear();
     }
     // Counted by watching what the engine holds rather than by reading the
     // ids, because the engine is the one that knows which numbers are
@@ -831,15 +859,40 @@ export class ArchipelagoClient {
     const before = this.heldNow();
     const items = packet.items ?? [];
     const from = whole ? 0 : packet.index;
+    const earned = this.engine.earnedOnly ? new Set(this.engine.earned) : null;
     for (let at = 0; at < items.length; at += 1) {
       const id = items[at].item - this.base;
-      if (from + at < this.itemsApplied) {
+      const waitsOn = this.waitsOn(items[at], earned);
+      if (waitsOn !== null) {
+        this.withheld.set(waitsOn, id);
+      } else if (from + at < this.itemsApplied) {
         this.engine.receiveQuietly(id);
       } else {
         this.engine.receive(id);
       }
     }
     this.itemsApplied = Math.max(this.itemsApplied, from + items.length);
+    this.countArrivals(before);
+  }
+
+  /**
+   * The location an item has to wait on, or null if it is the player's now.
+   *
+   * Under `earned_progress_only`, an item of this slot's found in one of its
+   * own locations the player has not earned can only have come from a
+   * `!collect`, and is held until they do. An item found anywhere else, or
+   * one the server conjured (location 0 or below), arrives as it always did.
+   */
+  waitsOn(item, earned) {
+    if (earned === null || item.player !== this.slot || !(item.location > 0)) {
+      return null;
+    }
+    const location = item.location - this.base;
+    return earned.has(location) ? null : location;
+  }
+
+  /** Adds what the engine gained since `before` to what the room has sent. */
+  countArrivals(before) {
     const after = this.heldNow();
     for (const kind of SPENDABLE) {
       const arrived = after.get(kind) - before.get(kind);
@@ -855,6 +908,11 @@ export class ArchipelagoClient {
 
   askWhatWasSpent() {
     const keys = SPENDABLE.map((kind) => spentKey(this.team, this.slot, kind));
+    // And what the player earned, which is what decides what counts and what
+    // is handed over.
+    if (this.engine.earnedOnly) {
+      keys.push(earnedKey(this.team, this.slot));
+    }
     // Watched as well as asked for, so a second window on this slot spending
     // one is noticed here rather than handing the player two of it.
     this.send({ cmd: 'Get', keys }, { cmd: 'SetNotify', keys });
@@ -862,6 +920,10 @@ export class ArchipelagoClient {
 
   onRetrieved(packet) {
     for (const [key, value] of Object.entries(packet.keys ?? {})) {
+      if (key === earnedKey(this.team, this.slot)) {
+        this.restoreEarned(value);
+        continue;
+      }
       const kind = this.kindOfKey(key);
       if (kind !== null) {
         this.spent.set(kind, Number(value) || 0);
@@ -873,12 +935,91 @@ export class ArchipelagoClient {
 
   /** A second window on this slot spent one; keep up rather than argue. */
   onSetReply(packet) {
+    if (packet.key === earnedKey(this.team, this.slot)) {
+      this.restoreEarned(packet.value);
+      return;
+    }
     const kind = this.kindOfKey(packet.key);
     if (kind === null) {
       return;
     }
     this.spent.set(kind, Number(packet.value) || 0);
     this.reconcileSpending();
+  }
+
+  /**
+   * What the room kept of the player's own play, from this window or another
+   * on the same slot. Quiet: it was earned before, and what it releases was
+   * news then rather than now.
+   */
+  restoreEarned(value) {
+    if (!Array.isArray(value)) {
+      return;
+    }
+    for (const id of value) {
+      if (Number.isInteger(id)) {
+        this.engine.restoreEarned(id - this.base);
+      }
+    }
+    this.earnedSeen = this.engine.earnedCount;
+    this.releaseEarned(false);
+  }
+
+  /**
+   * Hands over whatever was held back on a location the player has earned.
+   *
+   * `live` is whether they earned it just now, which is when a trap in one
+   * goes off and the page is told so it can say what arrived.
+   */
+  releaseEarned(live) {
+    if (this.withheld.size === 0) {
+      return;
+    }
+    const earned = new Set(this.engine.earned);
+    const before = this.heldNow();
+    for (const [location, item] of this.withheld) {
+      if (!earned.has(location)) {
+        continue;
+      }
+      this.withheld.delete(location);
+      if (live) {
+        this.engine.receive(item);
+        this.onReleased(item);
+      } else {
+        this.engine.receiveQuietly(item);
+      }
+    }
+    this.countArrivals(before);
+  }
+
+  /**
+   * Tells the room every location the player has earned, once per connection.
+   * The store adds to a set, so sending one it already has costs nothing.
+   */
+  syncEarned() {
+    this.earnedSentUpTo = 0;
+    this.sendEarned();
+  }
+
+  sendEarned() {
+    if (!this.engine.earnedOnly || this.engine.earnedCount <= this.earnedSentUpTo) {
+      return;
+    }
+    const earned = this.engine.earned;
+    const went = this.send({
+      cmd: 'Set',
+      key: earnedKey(this.team, this.slot),
+      default: [],
+      want_reply: false,
+      operations: [
+        { operation: 'update', value: earned.slice(this.earnedSentUpTo).map((id) => id + this.base) },
+      ],
+    });
+    // Not moved on when the socket is down, so it goes with the next send or
+    // the next connection's whole list.
+    if (went) {
+      this.earnedSentUpTo = earned.length;
+    }
   }
 
   kindOfKey(key) {
@@ -1013,6 +1154,13 @@ export class ArchipelagoClient {
       // engine's own event: a reconnection replays every item the room ever
       // sent, and that would be a wall of noises nobody asked for.
       itemId: packet.item ? Number(packet.item.item) - this.base : null,
+      // An item of ours the room checked for us, held until it is earned. Its
+      // noise belongs to the moment it is handed over, not to this one.
+      withheld:
+        packet.receiving === this.slot &&
+        Boolean(packet.item) &&
+        this.waitsOn(packet.item, this.engine.earnedOnly ? new Set(this.engine.earned) : null) !==
+          null,
     });
   }
 
@@ -1079,9 +1227,16 @@ export class ArchipelagoClient {
    * duplicates, and it is still rude.
    */
   poll() {
+    // Before the connection check: what waited on a location the player just
+    // earned is theirs whether or not anybody is listening.
+    if (this.engine.earnedCount !== this.earnedSeen) {
+      this.earnedSeen = this.engine.earnedCount;
+      this.releaseEarned(true);
+    }
     if (this.state !== State.PLAYING) {
       return;
     }
+    this.sendEarned();
     if (this.engine.checkedCount > this.sentUpTo) {
       const fresh = this.engine.checked.slice(this.sentUpTo);
       this.sentUpTo = this.engine.checkedCount;

@@ -55,7 +55,7 @@ AP_TAG  ?= 0.6.7
 # Add a tag here on every release. Take one off only when breaking it on
 # purpose: that means moving `GENERATOR` in progression.rs, which orphans every
 # seed in flight. See `ap-compat`.
-COMPAT_TAGS ?= v0.1.1
+COMPAT_TAGS ?= v0.1.1 v0.1.2
 
 .PHONY: all wasm test abi check serve smoke shots audio balance clean target-check \
 	apdata apworld apworld-test apworld-gen apworld-install ap-setup ap-link ap-live \

@@ -156,6 +156,13 @@ try {
   });
   lastStates = () => states;
   clients.push(client);
+  // What the seed said about itself, to hold the run's behavior up against.
+  let slotData = null;
+  const onConnected = client.onConnected.bind(client);
+  client.onConnected = (packet) => {
+    slotData = packet.slot_data;
+    onConnected(packet);
+  };
 
   // One address with the port on it, which is what the page's single field
   // hands over. The reconnection below passes the two separately, which is
@@ -189,6 +196,14 @@ try {
   assert.equal(valueOf('inventory_items'), 15, 'the bonus item count did not cross the wire');
   assert.equal(valueOf('rocket'), 200, 'a weight did not cross the wire');
   assert.equal(valueOf('rocket_cluster'), 0, 'a weight of nothing did not cross the wire');
+
+  // A seed from before `earned_progress_only` counts every check; a later one
+  // names the setting and the run follows it.
+  const earnedOnly = slotData.options.earned_progress_only === 1;
+  if (slotData.generator >= 2) {
+    assert.ok('earned_progress_only' in slotData.options, 'a generator 2 seed left out the setting');
+  }
+  assert.equal(engine.earnedOnly, earnedOnly, 'the run does not count progress the way its seed says');
 
   // The multiworld owns the placement now, so nothing here pays itself.
   assert.equal(engine.unlocked, 1, 'the ladder is open before anything opened it');
@@ -257,6 +272,14 @@ try {
       `the room forgot location ${id}, which this run had checked`,
     );
   }
+  // Under `earned_progress_only` the room also kept which of those the player
+  // earned, in its data store, and a fresh run reads them back from there.
+  // Without them the items in our own locations would still be held back.
+  if (earnedOnly) {
+    await waitFor('the room to hand back what was earned', () =>
+      checked.every((id) => second.earned.includes(id - back.base)),
+    );
+  }
   // And it was handed back what it held, without ever having found it itself.
   await waitFor(
     'the items to come back',
@@ -266,7 +289,8 @@ try {
   back.disconnect();
   console.log(
     `ap live ok: real server, ${client.names.size} games in the datapackage, ` +
-      `${checked.length} location(s) checked and remembered across a reconnect`,
+      `${checked.length} location(s) checked and remembered across a reconnect` +
+      (earnedOnly ? ', and kept as earned' : ', every check counting'),
   );
 } catch (error) {
   // A failure here is about two processes talking, so the two halves of that

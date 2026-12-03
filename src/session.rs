@@ -5,7 +5,7 @@
 //! same question (which levels may be played) from received items instead.
 
 use crate::board::Pos;
-use crate::game::{Event, Game, Status, EV_AP_CLEAR, EV_ITEM};
+use crate::game::{Event, Game, Status, EV_AP_CLEAR, EV_EARNED, EV_ITEM};
 use crate::level::{levels, LevelSpec};
 use crate::options::{Kind, Options, SETTINGS, TOGGLE_LABELS};
 use crate::progression::{
@@ -42,6 +42,12 @@ pub struct Session {
     /// keep handing moves over. Written into the save so a returning run keeps
     /// what it found, and keeps not being able to find it again.
     checked: Vec<u32>,
+    /// Locations this run took by playing, by id: a subset of `checked`.
+    ///
+    /// Only read under [`Session::earned_only`], where a location the room
+    /// checked for the player is not progress. A multiworld hands back the
+    /// rest from its own store, through [`Session::restore_earned`].
+    earned: Vec<u32>,
     /// What each location holds, dealt once when the run opens from the run's
     /// own seed. Working it out walks the whole ladder by reachability, which
     /// is not something to do on the frame a level is cleared.
@@ -190,6 +196,7 @@ impl Session {
             deal,
             inventory,
             checked: Vec::new(),
+            earned: Vec::new(),
             placement: solo_placement(levels.len(), fill_seed(seed), &options),
             // A run is its own until something tells it otherwise. The session
             // is opened before there is any connection to know about.
@@ -425,7 +432,7 @@ impl Session {
     fn ap_gems_for(&self, index: usize) -> ApGems {
         let per_level = ap_gems_per_level(self.levels.len(), &self.options);
         let taken = (0..per_level)
-            .filter(|i| self.checked.contains(&Location::ApGem { level: index, index: *i }.id()))
+            .filter(|i| self.counts(Location::ApGem { level: index, index: *i }.id()))
             .count() as u32;
         ApGems { odds: self.options.ap_gem_odds, wanted: per_level - taken }
     }
@@ -571,7 +578,7 @@ impl Session {
     /// reason [`Session::best_tier`] is: two records of one fact drift.
     fn reached(&self) -> Reached {
         let mut reached = Reached::none(self.levels.len());
-        for id in &self.checked {
+        for id in self.progress() {
             if let Some(location) = Location::from_id(*id) {
                 reached.add(location);
             }
@@ -669,15 +676,68 @@ impl Session {
     /// honest rather than the caller being careful.
     fn check(&mut self, location: Location) {
         let id = location.id();
-        if self.checked.contains(&id) {
+        if self.earned.contains(&id) {
             return;
         }
-        self.checked.push(id);
+        self.earned.push(id);
+        let collected = self.checked.contains(&id);
+        if collected && !self.earned_only() {
+            return;
+        }
+        if collected {
+            // The room had checked it already, so the server hears nothing new
+            // and the player would see nothing happen without this.
+            if let Some(at) = location_index(location, self.levels.len()) {
+                self.events.push(Event::about_item(EV_EARNED, at as u16, 0));
+            }
+        } else {
+            self.checked.push(id);
+        }
         if matches!(location, Location::LevelClear(_)) {
             self.open_through_clears();
         }
         if let Some(item) = self.holds(location) {
             self.receive_from(item, Some(location), true);
+        }
+    }
+
+    /// Whether only what the player earned counts as progress: a multiworld
+    /// run with `earned_progress_only` on. Solo has nothing but earned checks.
+    pub fn earned_only(&self) -> bool {
+        self.remote && self.options.earned_progress_only == 1
+    }
+
+    /// The locations that count as progress: what was earned, or everything
+    /// checked. See [`Session::earned_only`].
+    fn progress(&self) -> &[u32] {
+        if self.earned_only() {
+            &self.earned
+        } else {
+            &self.checked
+        }
+    }
+
+    fn counts(&self, id: u32) -> bool {
+        self.progress().contains(&id)
+    }
+
+    /// Which locations this run took by playing, for the room to keep.
+    pub fn earned(&self) -> &[u32] {
+        &self.earned
+    }
+
+    /// Hands back a location the player earned before, as the room kept it.
+    ///
+    /// Quiet, like [`Session::restore`]. Also counts as checked, since it was.
+    pub fn restore_earned(&mut self, id: u32) {
+        let Some(location) = Location::from_id(id) else { return };
+        if location_index(location, self.levels.len()).is_none() || self.earned.contains(&id) {
+            return;
+        }
+        self.restore(id);
+        self.earned.push(id);
+        if matches!(location, Location::LevelClear(_)) {
+            self.open_through_clears();
         }
     }
 
@@ -700,9 +760,7 @@ impl Session {
     /// [`Session::unlocked`].
     fn open_through_clears(&mut self) {
         let mut depth = 0;
-        while depth < self.levels.len()
-            && self.checked.contains(&Location::LevelClear(depth).id())
-        {
+        while depth < self.levels.len() && self.counts(Location::LevelClear(depth).id()) {
             depth += 1;
         }
         self.unlocked = self.unlocked.max((depth + 1).min(self.levels.len()));
@@ -795,7 +853,7 @@ impl Session {
     /// Read off the checked locations the way [`Session::best_tier`] is, so
     /// what a tracker shows and what the run has found cannot drift apart.
     pub fn gems_found(&self, index: usize) -> u32 {
-        self.checked
+        self.progress()
             .iter()
             .filter_map(|id| Location::from_id(*id))
             .filter(|at| matches!(at, Location::ApGem { level, .. } if *level == index))
@@ -834,7 +892,7 @@ impl Session {
     /// [`Session::marks_taken`] for why the lower marks cannot be read off
     /// this one.
     pub fn best_tier(&self, index: usize) -> Tier {
-        let reached = |at: Location| self.checked.contains(&at.id());
+        let reached = |at: Location| self.counts(at.id());
         if reached(Location::LevelGold(index)) {
             Tier::Gold
         } else if reached(Location::LevelSilver(index)) {
@@ -857,7 +915,7 @@ impl Session {
     /// must ask one at a time; anything reading them off the best one says a
     /// player cleared a level they have not played.
     pub fn marks_taken(&self, index: usize) -> u32 {
-        let taken = |at: Location| u32::from(self.checked.contains(&at.id()));
+        let taken = |at: Location| u32::from(self.counts(at.id()));
         taken(Location::LevelClear(index))
             | taken(Location::LevelSilver(index)) << 1
             | taken(Location::LevelGold(index)) << 2
@@ -966,7 +1024,7 @@ impl Session {
         let gems = ap_gems_per_level(self.levels.len(), &self.options);
         for index in 0..gems {
             let at = Location::ApGem { level: self.index, index };
-            if !self.checked.contains(&at.id()) {
+            if !self.counts(at.id()) {
                 self.check(at);
                 return;
             }
@@ -1064,7 +1122,12 @@ mod tests {
         // So with the ladder opening by clears rather than by items, this is
         // the only thing that can reopen it, and without it a player who had
         // climbed to level five came back to a ladder closed at one.
-        let mut session = climbing(3);
+        //
+        // With every check counting, the way a generator 1 seed plays.
+        let mut session = Session::set_up(
+            3,
+            Options { progressive_levels: 0, earned_progress_only: 0, ..Options::default() },
+        );
         session.set_remote(true);
         assert_eq!(session.unlocked(), 1, "a fresh run starts somewhere other than the first level");
 
@@ -1131,6 +1194,135 @@ mod tests {
         session.set_remote(true);
         session.restore(Location::LevelClear(4).id());
         assert_eq!(session.unlocked(), 1, "a restored clear opened a level no item had");
+    }
+
+    /// A multiworld run under `earned_progress_only`, on a ladder that opens
+    /// by clearing so the ladder is something the checks can move.
+    fn earning(seed: u64) -> Session {
+        let mut session = climbing(seed);
+        session.set_remote(true);
+        assert!(session.earned_only(), "the setting is not on by default");
+        session
+    }
+
+    /// Beats the level, keeping every event the run raised on the way.
+    fn win_watching(session: &mut Session) -> Vec<Event> {
+        let mut seen = Vec::new();
+        while session.game().phase() != Phase::Finished {
+            meet_everything_but_the_score(session.game_mut());
+            session.game_mut().progress.score = 1_000;
+            if let Some((a, b)) = first_move(session) {
+                session.game_mut().try_swap(a, b);
+            }
+            session.update(16.0);
+            seen.extend_from_slice(session.events());
+        }
+        seen
+    }
+
+    #[test]
+    fn a_collected_location_is_not_progress() {
+        let mut session = earning(3);
+        let last = session.level_count() - 1;
+        for level in 0..=last {
+            session.restore(Location::LevelClear(level).id());
+            session.restore(Location::LevelGold(level).id());
+        }
+        assert_eq!(session.unlocked(), 1, "collected clears opened the ladder");
+        assert_eq!(session.marks_taken(0), 0, "a collected mark shows as taken");
+        assert_eq!(session.best_tier(0), Tier::None, "a collected mark shows as taken");
+        assert!(!session.goal_met(), "a collected ladder finished the game");
+
+        // What the room kept of the player's own play counts as it always did.
+        session.restore_earned(Location::LevelClear(0).id());
+        assert_eq!(session.unlocked(), 2, "an earned clear opened nothing");
+        assert_eq!(session.marks_taken(0), 1, "an earned clear does not show");
+        for level in 1..=last {
+            session.restore_earned(Location::LevelClear(level).id());
+        }
+        assert!(session.goal_met(), "every clear was earned and the run is not finished");
+    }
+
+    #[test]
+    fn every_check_counts_with_the_setting_off() {
+        // A generator 1 seed, or a player who turned it off.
+        let mut session = Session::set_up(
+            3,
+            Options { progressive_levels: 0, earned_progress_only: 0, ..Options::default() },
+        );
+        session.set_remote(true);
+        assert!(!session.earned_only());
+        session.restore(Location::LevelClear(0).id());
+        assert_eq!(session.unlocked(), 2, "a collected clear did not count with the setting off");
+        assert_eq!(session.marks_taken(0), 1);
+    }
+
+    #[test]
+    fn solo_counts_its_own_checks_whatever_the_setting() {
+        // A solo save hands back its checks through `restore`, and every one of
+        // them was earned: there is nobody else to have checked anything.
+        let mut session = climbing(3);
+        assert!(!session.earned_only(), "solo read the multiworld setting");
+        session.restore(Location::LevelClear(0).id());
+        assert_eq!(session.unlocked(), 2, "a solo save's clear did not open the ladder");
+    }
+
+    #[test]
+    fn earning_a_collected_location_says_so() {
+        let mut session = earning(3);
+        let clear = Location::LevelClear(0);
+        session.restore(clear.id());
+        let seen = win_watching(&mut session);
+
+        let at = location_index(clear, session.level_count()).unwrap() as u16;
+        let earned: Vec<u16> = seen
+            .iter()
+            .filter(|e| e.kind == EV_EARNED)
+            .map(|e| e.color as u16 | ((e.special as u16) << 8))
+            .collect();
+        assert!(earned.contains(&at), "earning a collected clear raised nothing: {earned:?}");
+        assert_eq!(
+            session.checked().iter().filter(|id| **id == clear.id()).count(),
+            1,
+            "the clear was checked a second time",
+        );
+        assert!(session.earned().contains(&clear.id()), "the clear was not recorded as earned");
+        assert_eq!(session.unlocked(), 2, "earning the clear did not open the next level");
+        assert_eq!(session.marks_taken(0) & 1, 1);
+
+        // Anything earned that the room had not checked is an ordinary check,
+        // and says nothing extra.
+        let fresh: Vec<u16> = seen
+            .iter()
+            .filter(|e| e.kind == EV_EARNED)
+            .map(|e| e.color as u16 | ((e.special as u16) << 8))
+            .filter(|index| *index != at)
+            .collect();
+        assert!(fresh.is_empty(), "a location nobody had collected announced itself: {fresh:?}");
+    }
+
+    #[test]
+    fn a_collected_gem_still_falls_until_it_is_earned() {
+        let options = Options { ap_gems: 1, exclude_gold_and_silver: 0, ..Options::default() };
+        let mut session = Session::set_up(7, options);
+        session.set_remote(true);
+        let gem = Location::ApGem { level: 0, index: 0 };
+        session.restore(gem.id());
+        session.retry();
+        assert_eq!(session.game().ap_gems_wanted, 1, "a collected gem stopped falling");
+        assert_eq!(session.gems_found(0), 0, "a collected gem counts as found");
+
+        collect_one_gem(&mut session);
+        assert!(session.earned().contains(&gem.id()), "taking the gem did not earn it");
+        session.retry();
+        assert_eq!(session.game().ap_gems_wanted, 0, "an earned gem is still falling");
+
+        // With the setting off, collecting it is enough, as it always was.
+        let mut counting = Session::set_up(7, Options { earned_progress_only: 0, ..options });
+        counting.set_remote(true);
+        counting.restore(gem.id());
+        counting.retry();
+        assert_eq!(counting.game().ap_gems_wanted, 0);
     }
 
     #[test]
@@ -2411,10 +2603,13 @@ mod tests {
     fn a_run_knows_when_it_has_finished_the_game() {
         // What a client tells the server, and the same rule the apworld gates
         // its own completion on. Under a multiworld a restored location only
-        // records the check, which is exactly what a goal is read from.
+        // records the check, which is exactly what a goal is read from when
+        // every check counts.
         let last = levels().len() - 1;
-        let mut session =
-            Session::set_up(7, Options { goal: Goal::ClearLastLevel, ..Options::default() });
+        let mut session = Session::set_up(
+            7,
+            Options { goal: Goal::ClearLastLevel, earned_progress_only: 0, ..Options::default() },
+        );
         session.set_remote(true);
         assert!(!session.goal_met(), "a run that has cleared nothing has finished");
         // Clearing a level short of the last one is not the goal this run took.
@@ -2429,10 +2624,9 @@ mod tests {
         // The goal setting is the only difference between these two runs, and
         // one of them is finished.
         let last = levels().len() - 1;
-        let done_at_the_top =
-            Session::set_up(7, Options { goal: Goal::ClearLastLevel, ..Options::default() });
-        let done_everywhere =
-            Session::set_up(7, Options { goal: Goal::ClearEveryLevel, ..Options::default() });
+        let counting = |goal| Options { goal, earned_progress_only: 0, ..Options::default() };
+        let done_at_the_top = Session::set_up(7, counting(Goal::ClearLastLevel));
+        let done_everywhere = Session::set_up(7, counting(Goal::ClearEveryLevel));
         for mut session in [done_at_the_top, done_everywhere] {
             let wanted = session.options().goal;
             session.set_remote(true);

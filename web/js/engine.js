@@ -86,6 +86,10 @@ export const EventKind = {
   SLOW: 20,
   /// A Slow Trap ran out.
   SLOW_OVER: 21,
+  /// The player earned a location the room had already checked for them.
+  /// `color` and `special` are the low and high bytes of its place in
+  /// `locationNames`, as for `ITEM`.
+  EARNED: 22,
 };
 
 /// The location an item event names when it came from no location here at
@@ -458,6 +462,34 @@ export class Engine {
    */
   setRemote(on) {
     this.wasm.tg_set_remote(this.handle, on ? 1 : 0);
+  }
+
+  /**
+   * Whether only what the player earned counts as progress: a multiworld
+   * with `earned_progress_only` on.
+   */
+  get earnedOnly() {
+    return this.wasm.tg_earned_only(this.handle) === 1;
+  }
+
+  /** The locations the player took by playing, for the room to keep. */
+  get earned() {
+    const count = this.wasm.tg_earned_len(this.handle);
+    const ptr = this.wasm.tg_earned_ptr(this.handle);
+    if (count === 0) {
+      return [];
+    }
+    return [...new Uint32Array(this.memory.buffer, ptr, count)];
+  }
+
+  /** How many there are, cheaply, for a client watching for new ones. */
+  get earnedCount() {
+    return this.wasm.tg_earned_len(this.handle);
+  }
+
+  /** Hands back one the room kept, quietly. */
+  restoreEarned(id) {
+    this.wasm.tg_restore_earned(this.handle, id);
   }
 
   /**

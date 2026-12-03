@@ -32,6 +32,8 @@ pub struct Handle {
     /// Scratch for [`tg_checked_ptr`], which has to hand out a pointer to
     /// something that outlives the call.
     checked: Vec<u8>,
+    /// The same, for [`tg_earned_ptr`].
+    earned: Vec<u8>,
 }
 
 /// Creates a session. The seed is passed as two halves because wasm's JS
@@ -42,8 +44,12 @@ pub struct Handle {
 #[no_mangle]
 pub extern "C" fn tg_create(seed_lo: u32, seed_hi: u32) -> *mut Handle {
     let seed = ((seed_hi as u64) << 32) | seed_lo as u64;
-    let handle =
-        Box::new(Handle { session: Session::new(seed), events: Vec::new(), checked: Vec::new() });
+    let handle = Box::new(Handle {
+        session: Session::new(seed),
+        events: Vec::new(),
+        checked: Vec::new(),
+        earned: Vec::new(),
+    });
     Box::into_raw(handle)
 }
 
@@ -681,6 +687,52 @@ pub unsafe extern "C" fn tg_restore(handle: *mut Handle, id: u32) {
 pub unsafe extern "C" fn tg_set_remote(handle: *mut Handle, on: u32) {
     let handle = session_mut!(handle, ());
     handle.session.set_remote(on != 0);
+}
+
+/// 1 when only what the player earned counts as progress. See
+/// [`Session::earned_only`].
+///
+/// # Safety
+/// `handle` must come from [`tg_create`].
+#[no_mangle]
+pub unsafe extern "C" fn tg_earned_only(handle: *const Handle) -> u32 {
+    u32::from(session!(handle, 0).session.earned_only())
+}
+
+/// Which locations the player took by playing, as little-endian `u32` ids,
+/// for the room to keep. The pointer is only good until the next call.
+///
+/// # Safety
+/// `handle` must come from [`tg_create`].
+#[no_mangle]
+pub unsafe extern "C" fn tg_earned_ptr(handle: *mut Handle) -> *const u8 {
+    let handle = session_mut!(handle, std::ptr::null());
+    handle.earned.clear();
+    for id in handle.session.earned() {
+        handle.earned.extend_from_slice(&id.to_le_bytes());
+    }
+    handle.earned.as_ptr()
+}
+
+/// How many ids [`tg_earned_ptr`] has to offer.
+///
+/// # Safety
+/// `handle` must come from [`tg_create`].
+#[no_mangle]
+pub unsafe extern "C" fn tg_earned_len(handle: *const Handle) -> u32 {
+    session!(handle, 0).session.earned().len() as u32
+}
+
+/// Hands back a location the player earned before, as the room kept it.
+/// Quiet, like [`tg_restore`].
+///
+/// # Safety
+/// `handle` must come from [`tg_create`].
+#[no_mangle]
+pub unsafe extern "C" fn tg_restore_earned(handle: *mut Handle, id: u32) {
+    let handle = session_mut!(handle, ());
+    handle.session.restore_earned(id);
+    pack_events(handle);
 }
 
 /// Hands the run an item from the multiworld, by the engine's own item id.

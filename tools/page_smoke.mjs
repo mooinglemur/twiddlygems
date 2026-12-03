@@ -3177,7 +3177,7 @@ const GAME = 'Twiddly Gems';
 const SETTINGS_STORE = 'twiddlygems.settings.v1';
 
 /// The handshake, from the room's side, over the newest socket.
-async function letIn(engine) {
+async function letIn(engine, options = {}) {
   const socket = sockets.at(-1);
   socket.deliver({
     cmd: 'RoomInfo',
@@ -3203,7 +3203,7 @@ async function letIn(engine) {
       3: { name: 'third', game: 'Elsewhere', type: 1 },
     },
     checked_locations: [],
-    slot_data: { generator: engine.generator, levels: [], options: {} },
+    slot_data: { generator: engine.generator, levels: [], options },
   });
   await settle();
   assert.ok(
@@ -3441,6 +3441,94 @@ function backToBoard() {
     'leaving the room left the goals squeezed for a button that is gone',
   );
   assert.ok(chat.classList.contains('hidden'), 'leaving the room left the chat box open');
+}
+
+// ---- a location the room collected, earned by playing ----------------------
+//
+// Under `earned_progress_only`: earning it says so, and an item of ours that
+// was waiting on it is handed over with a line of its own.
+{
+  const { engine } = window.twiddlygems;
+  dispatch('archipelago-button', 'click');
+  dispatch('connect-form', 'submit');
+  await settle();
+  const socket = await letIn(engine, { earned_progress_only: 1, progressive_levels: 0 });
+  assert.ok(engine.earnedOnly, 'the setting did not reach the run');
+  const base = engine.apIdBase;
+  const rocket = engine.itemNames.indexOf('Rocket');
+  assert.ok(rocket >= 0, 'no item is called Rocket, so this proves nothing');
+  let rocketId = -1;
+  for (let id = 0; id < 20_000 && rocketId < 0; id += 1) {
+    if (engine.itemAtId(id) === rocket) {
+      rocketId = id;
+    }
+  }
+  socket.deliver({ cmd: 'RoomUpdate', checked_locations: [base + 0] });
+  socket.deliver({
+    cmd: 'ReceivedItems',
+    index: 0,
+    items: [{ item: base + rocketId, location: base + 0, player: 1, flags: 0 }],
+  });
+  socket.deliver({ cmd: 'Retrieved', keys: { [`${GAME}_earned_0_1`]: [] } });
+  await settle();
+  const { Consumable } = await import(path.resolve('web/js/engine.js'));
+  assert.equal(
+    engine.consumables(Consumable.ROCKET),
+    0,
+    'an item in a collected location was handed over before it was earned',
+  );
+
+  // The room's line about a held filler item chimes, since it is about us,
+  // and keeps the item's noise for when it is handed over.
+  {
+    let noise = -1;
+    for (let id = 0; id < 20_000 && noise < 0; id += 1) {
+      if (engine.itemKind(engine.itemAtId(id)) === ItemKind.NOISE) {
+        noise = id;
+      }
+    }
+    const { audio } = window.twiddlygems;
+    const heard = [];
+    const realPlay = audio.play;
+    const realSequence = audio.sequence;
+    audio.play = (name, opts) => {
+      heard.push(name);
+      return realPlay.call(audio, name, opts);
+    };
+    audio.sequence = (parts, opts) => {
+      heard.push('figure');
+      return realSequence.call(audio, parts, opts);
+    };
+    try {
+      socket.deliver({
+        cmd: 'PrintJSON',
+        type: 'ItemSend',
+        receiving: 1,
+        item: { item: base + noise, location: base + 1, player: 1, flags: 0 },
+        data: [{ text: 'twiddly found their noise (collected)' }],
+      });
+    } finally {
+      audio.play = realPlay;
+      audio.sequence = realSequence;
+    }
+    assert.deepEqual(heard, ['sparkle'], `a held item made its noise before it was earned: ${heard}`);
+  }
+
+  engine.forceClear();
+  for (let i = 0; i < 400 && !notes().some((line) => /is yours now/.test(line)); i += 1) {
+    pump(1);
+  }
+  assert.ok(
+    notes().some((line) => /^You earned .+ yourself \(it had been collected\)$/.test(line)),
+    `earning a collected clear said nothing: ${JSON.stringify(notes())}`,
+  );
+  assert.ok(
+    notes().includes('Rocket is yours now'),
+    `the rocket waiting on the clear was not announced: ${JSON.stringify(notes())}`,
+  );
+  // Out of the room, so the page is left the way the next section expects.
+  dispatch('levels-button', 'click', {});
+  click(overlayButton('Quit game'), 'the levels menu has no way out of the room');
 }
 
 // ---- a room named by the link ---------------------------------------------

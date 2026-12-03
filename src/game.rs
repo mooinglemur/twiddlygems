@@ -295,6 +295,11 @@ pub const EV_SLOW: u8 = 20;
 /// A Slow Trap ran out. The page has a countdown to take down, and the board
 /// going back to full speed on its own is not obvious enough to leave unsaid.
 pub const EV_SLOW_OVER: u8 = 21;
+/// The player earned a location the room had already checked for them, under
+/// `earned_progress_only`. Laid out like [`EV_ITEM`] with no item: `color`
+/// and `special` are the low and high bytes of the location's place in its
+/// table. Without it, earning one would look like nothing happening.
+pub const EV_EARNED: u8 = 22;
 
 /// Something worth seeing or hearing. Positions are 255 when the event is not
 /// about one cell.
