@@ -25,6 +25,7 @@ import {
   MemoryCache,
   State,
   addressesFor,
+  roomFromLink,
   GAME,
 } from '../web/js/archipelago.js';
 
@@ -215,6 +216,41 @@ assert.deepEqual(addressesFor('archipelago.gg/', ''), [
   'wss://archipelago.gg',
   'ws://archipelago.gg',
 ]);
+
+// ---- a room named by a link ----------------------------------------------
+
+assert.equal(roomFromLink('', ''), null);
+assert.equal(roomFromLink('?debug', ''), null, 'a link naming no room was read as one');
+assert.deepEqual(
+  roomFromLink('?host=archipelago.gg&port=38281&name=Player1&password=', ''),
+  { host: 'archipelago.gg:38281', slot: 'Player1', password: '', connect: false, search: '', hash: '' },
+  'the shape other web games link in was not understood',
+);
+assert.deepEqual(
+  roomFromLink('', '#host=archipelago.gg:38281&name=Player%201&password=hunter2&connect'),
+  {
+    host: 'archipelago.gg:38281',
+    slot: 'Player 1',
+    password: 'hunter2',
+    connect: true,
+    search: '',
+    hash: '',
+  },
+  'a fragment, or a bare connect, was not understood',
+);
+assert.equal(
+  roomFromLink('?host=a:1', '#host=b:2').host,
+  'b:2',
+  'the query string won over the fragment',
+);
+assert.equal(roomFromLink('?name=P&connect=0', '').connect, false, 'connect=0 joined anyway');
+assert.equal(roomFromLink('?name=P&connect=false', '').connect, false, 'connect=false joined anyway');
+assert.equal(roomFromLink('?name=P&connect=1', '').connect, true);
+{
+  const kept = roomFromLink('?debug&host=a:1&password=x', '#name=P&other=1');
+  assert.equal(kept.search, 'debug', 'tidying the address dropped a key that is not ours');
+  assert.equal(kept.hash, 'other=1', 'tidying the fragment dropped a key that is not ours');
+}
 
 // ---- the handshake --------------------------------------------------------
 

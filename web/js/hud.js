@@ -1259,18 +1259,21 @@ export class Hud {
 
   // ---- joining a multiworld ----
 
-  showConnect(remembered = {}) {
+  showConnect(remembered = {}, { focus = true } = {}) {
     const { dom } = this;
     dom.connectHost.value = remembered.host ?? '';
     dom.connectSlot.value = remembered.slot ?? '';
-    // Deliberately not remembered, and deliberately emptied rather than left
-    // holding whatever was typed last time.
-    dom.connectPassword.value = '';
+    // Never remembered, so it is only ever here because a link carried it.
+    // Emptied otherwise rather than left holding whatever was typed last time.
+    dom.connectPassword.value = remembered.password ?? '';
     this.setConnectStatus('');
     dom.connect.classList.remove('hidden');
     // The server is the one field most likely to want changing, and on a
-    // phone this is what raises the keyboard without a second tap.
-    dom.connectHost.focus();
+    // phone this is what raises the keyboard without a second tap. Not when
+    // joining straight from a link, where a keyboard would only be in the way.
+    if (focus) {
+      dom.connectHost.focus();
+    }
   }
 
   hideConnect() {

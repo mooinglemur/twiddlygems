@@ -235,6 +235,50 @@ export function addressesFor(host, port) {
   return [`wss://${where}`, `ws://${where}`];
 }
 
+/** The parameters a link may carry to fill in, or join, a room. */
+const LINK_KEYS = ['host', 'port', 'name', 'password', 'connect'];
+
+/**
+ * A room named by the page's own link, from its query string or its fragment.
+ *
+ * Both are read because both are in use: other web games' quick links use the
+ * query string, and a fragment keeps a password out of every server log on
+ * the way. Where both name something, the fragment wins.
+ *
+ * Returns `null` when the link names no room. Otherwise the room, whether to
+ * join it straight away, and the query string and fragment with these keys
+ * taken out, for the page to put back so a password does not stay in the
+ * address bar.
+ */
+export function roomFromLink(search = '', hash = '') {
+  const query = new URLSearchParams(search);
+  const fragment = new URLSearchParams(String(hash).replace(/^#/, ''));
+  const read = (key) => fragment.get(key) ?? query.get(key);
+  const host = (read('host') ?? '').trim();
+  const port = (read('port') ?? '').trim();
+  const slot = (read('name') ?? '').trim();
+  if (!host && !slot) {
+    return null;
+  }
+  // A bare `connect` asks for it. Only an explicit no turns it off.
+  const connect = read('connect');
+  const strip = (params) => {
+    for (const key of LINK_KEYS) {
+      params.delete(key);
+    }
+    const left = params.toString();
+    return left ? left.replace(/=(?=&|$)/g, '') : '';
+  };
+  return {
+    host: port && !/:\d+$/.test(host) ? `${host}:${port}` : host,
+    slot,
+    password: read('password') ?? '',
+    connect: connect !== null && !/^(0|false|no|off)$/i.test(connect.trim()),
+    search: strip(query),
+    hash: strip(fragment),
+  };
+}
+
 /**
  * Whether anybody is looking at this tab, and how to hear about that changing.
  *

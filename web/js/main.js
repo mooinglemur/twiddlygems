@@ -12,7 +12,7 @@ import {
   Phase,
   Status,
 } from './engine.js';
-import { ArchipelagoClient, State as Link } from './archipelago.js';
+import { ArchipelagoClient, State as Link, roomFromLink } from './archipelago.js';
 import { Audio } from './audio.js';
 import { NOISES, STEAMBOAT, VICTORY_PARTS } from './sounds.js';
 import { GOAL_EFFECT_MS, Renderer } from './render.js';
@@ -1015,10 +1015,10 @@ async function boot() {
   // ---- the multiworld ----
 
   /// The title screen's Archipelago button: ask where the room is.
-  const setUpMultiworld = () => {
+  const setUpMultiworld = (room = readRoom(), options) => {
     mode = 'connect';
     dom.title.classList.add('hidden');
-    hud.showConnect(readRoom());
+    hud.showConnect(room, options);
   };
 
   /**
@@ -1562,7 +1562,7 @@ async function boot() {
   dom.setupStart.addEventListener('click', startSolo);
   dom.setupBack.addEventListener('click', showTitle);
 
-  dom.archipelagoButton.addEventListener('click', setUpMultiworld);
+  dom.archipelagoButton.addEventListener('click', () => setUpMultiworld());
   dom.connectForm.addEventListener('submit', (event) => {
     // A form rather than a bare button, so a phone keyboard shows Go and
     // pressing it connects. Which means stopping the page from reloading.
@@ -1596,6 +1596,29 @@ async function boot() {
   }
 
   showTitle();
+
+  // A link naming a room opens the connect screen filled in from it, and joins
+  // if it asks to. What it named is taken out of the address bar at once, so a
+  // password is not left on screen and a reload does not join again.
+  const linked = roomFromLink(window.location?.search, window.location?.hash);
+  if (linked) {
+    const kept = (linked.search ? `?${linked.search}` : '') + (linked.hash ? `#${linked.hash}` : '');
+    try {
+      window.history.replaceState(null, '', window.location.pathname + kept);
+    } catch (error) {
+      console.warn('could not tidy the address bar', error);
+    }
+    const remembered = readRoom();
+    const room = {
+      host: linked.host || remembered.host,
+      slot: linked.slot || remembered.slot,
+      password: linked.password,
+    };
+    setUpMultiworld(room, { focus: !linked.connect });
+    if (linked.connect) {
+      joinMultiworld();
+    }
+  }
 
   let last = performance.now();
   const frame = (now) => {
