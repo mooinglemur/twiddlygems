@@ -1210,11 +1210,11 @@ export class Hud {
     dom.feed.scrollTop = dom.feed.scrollHeight;
   }
 
-  /** A line from the game itself about the feed, in green so it stands out. */
-  logNote(text) {
+  /** A line from the game itself, in green so it stands out, or red if `bad`. */
+  logNote(text, { bad = false } = {}) {
     const { dom } = this;
     const line = document.createElement('li');
-    line.className = 'note';
+    line.className = bad ? 'note bad' : 'note';
     line.textContent = text;
     dom.feed.append(line);
     while (dom.feed.children.length > FEED_LIMIT) {

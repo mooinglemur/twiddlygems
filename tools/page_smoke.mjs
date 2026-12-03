@@ -3244,6 +3244,10 @@ function backToBoard() {
 
 {
   const { engine, audio } = window.twiddlygems;
+  const chatButton = elements.get('chat-button');
+  const chat = elements.get('chat');
+  const chatInput = elements.get('chat-input');
+  assert.ok(chatButton.classList.contains('hidden'), 'a solo run was offered a chat with nobody');
   dispatch('archipelago-button', 'click');
   elements.get('connect-host').value = 'localhost:38281';
   elements.get('connect-slot').value = 'twiddly';
@@ -3252,6 +3256,30 @@ function backToBoard() {
   const socket = await letIn(engine);
   pump(5);
   assert.deepEqual(notes(), [], 'an unfiltered feed announced itself on the way in');
+
+  // The chat box: a button until it is asked for, then a line to type in.
+  const said = () => socket.ofKind('Say').map((packet) => packet.text);
+  assert.ok(!chatButton.classList.contains('hidden'), 'a multiworld has no way to talk to the room');
+  assert.ok(chat.classList.contains('hidden'), 'the chat box was open before anyone asked for it');
+  dispatch('chat-button', 'click');
+  assert.ok(!chat.classList.contains('hidden'), 'the chat button did not open the chat box');
+  assert.equal(chatButton.getAttribute('aria-expanded'), 'true');
+  chatInput.value = '  !hint Rocket  ';
+  dispatch('chat', 'submit');
+  assert.deepEqual(said(), ['!hint Rocket'], 'what was typed was not said to the room');
+  assert.ok(chat.classList.contains('hidden'), 'the chat box stayed open after sending');
+  assert.equal(chatInput.value, '', 'what was sent was left in the box');
+  assert.equal(chatButton.getAttribute('aria-expanded'), 'false');
+  // Nothing typed is nothing said; Escape and the button both put it away.
+  dispatch('chat-button', 'click');
+  dispatch('chat', 'submit');
+  assert.equal(said().length, 1, 'an empty chat box said something to the room');
+  dispatch('chat-button', 'click');
+  dispatch('chat-input', 'keydown', { key: 'Escape' });
+  assert.ok(chat.classList.contains('hidden'), 'Escape did not close the chat box');
+  dispatch('chat-button', 'click');
+  dispatch('chat-button', 'click');
+  assert.ok(chat.classList.contains('hidden'), 'the chat button does not close what it opened');
 
   // A filler item of ours, by its number in the room.
   const base = engine.apIdBase;
@@ -3349,6 +3377,9 @@ function backToBoard() {
   socket.deliver({ cmd: 'PrintJSON', type: 'Join', slot: 1, data: [{ text: 'twiddly joined' }] });
   assert.ok(!feedLines().includes('other joined'), 'the filtered feed kept somebody else joining');
   assert.ok(feedLines().includes('twiddly joined'), 'the filtered feed dropped us joining');
+  // A command's answer names nobody, and is only ever sent to whoever asked.
+  socket.deliver({ cmd: 'PrintJSON', type: 'CommandResult', data: [{ text: 'You have 3 hints' }] });
+  assert.ok(feedLines().includes('You have 3 hints'), 'the answer to a command never reached the feed');
 
   // Flicked off and back on is no change, so nothing is said about it.
   const flicked = settingsSwitch('Only my items in the feed');
@@ -3381,14 +3412,27 @@ function backToBoard() {
   dispatch('archipelago-button', 'click');
   dispatch('connect-form', 'submit');
   await settle();
-  await letIn(engine);
+  const again = await letIn(engine);
   assert.deepEqual(
     feedLines(),
     ['The feed is showing only your items'],
     'joining with the filter on did not open the feed by saying so',
   );
+
+  // Typed while the room is gone: kept to send again rather than lost, and
+  // the player is told.
+  again.close();
+  dispatch('chat-button', 'click');
+  chatInput.value = '!hint Rainbow';
+  dispatch('chat', 'submit');
+  assert.equal(again.ofKind('Say').length, 0, 'something was said into a closed socket');
+  assert.equal(chatInput.value, '!hint Rainbow', 'what was typed while disconnected was thrown away');
+  assert.match(notes().at(-1) ?? '', /Not connected/, 'sending while disconnected said nothing');
+
   dispatch('levels-button', 'click', {});
   click(overlayButton('Quit game'), 'the levels menu has no way out of the room');
+  assert.ok(chatButton.classList.contains('hidden'), 'leaving the room left the chat button behind');
+  assert.ok(chat.classList.contains('hidden'), 'leaving the room left the chat box open');
 }
 
 // ---- a room named by the link ---------------------------------------------

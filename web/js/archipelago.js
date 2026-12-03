@@ -997,8 +997,11 @@ export class ArchipelagoClient {
       text: parts.map((part) => part.text).join(''),
       // Whether this one is about us, which is what decides if it belongs in a
       // feed of what this run is doing or in the room's chatter.
-      // `slot` is who a join, a goal, a release or a chat line is about.
+      // `slot` is who a join, a goal, a release or a chat line is about. A
+      // command's answer goes only to whoever typed it.
       ours:
+        packet.type === 'CommandResult' ||
+        packet.type === 'AdminCommandResult' ||
         packet.receiving === this.slot ||
         packet.item?.player === this.slot ||
         packet.slot === this.slot,

@@ -327,13 +327,51 @@ html, body {
 
 /* ---- objectives ---- */
 
+/* The goals, and the chat button at the far end of the same line. The chat
+   box hangs off this row over the feed, so opening it moves nothing. */
+#goal-row {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--gap);
+  flex: 0 0 auto;
+}
+/* As tall as the chips beside it, so it never makes the row taller. */
+#chat-button { margin-left: auto; align-self: stretch; max-height: 48px; }
+#chat {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  z-index: 8;
+  display: flex;
+  gap: var(--gap);
+  background: var(--panel);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: var(--radius);
+  padding: 8px;
+}
+#chat-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: var(--socket);
+  color: var(--ink);
+  font: inherit;
+  /* 16px or a phone zooms the whole page in when the field is focused. */
+  font-size: 16px;
+}
+
 #objectives {
   list-style: none;
   margin: 0;
   padding: 0;
   display: flex;
   gap: var(--gap);
-  flex: 0 0 auto;
+  flex: 1 1 auto;
+  min-width: 0;
   /* Wraps rather than scrolling. A level can carry four goals now, one per
      seal color, which is wider than a phone; scrolling them with the scrollbar
      hidden left the last one off the edge with nothing to say it was there. */
@@ -517,6 +555,7 @@ button[disabled] { opacity: 0.4; cursor: default; }
 #feed .what.trap { color: #fa8072; }
 #feed .where { opacity: 0.7; }
 #feed .note { color: var(--ok); font-weight: 700; }
+#feed .note.bad { color: var(--danger); }
 
 @media (min-width: 640px) {
   #feed { --feed-lines: 4; font-size: 0.82rem; }

@@ -59,9 +59,11 @@ const ROOM_KEY = 'twiddlygems.ap.room.v1';
  *
  * Nearly everything: the feed is where the room is heard from, and a player
  * wants to know somebody joined as much as they want to know what they found.
- * The two left out are addressed to the client rather than to the player.
+ * A command's answer is here because the chat box is where commands are typed.
  */
 const WORTH_SAYING = new Set([
+  'CommandResult',
+  'AdminCommandResult',
   'ItemSend',
   'ItemCheat',
   'Hint',
@@ -213,6 +215,9 @@ const dom = {
   volumeMute: document.getElementById('volume-mute'),
   volumeSlider: document.getElementById('volume-slider'),
   fastForward: document.getElementById('fast-forward'),
+  chatButton: document.getElementById('chat-button'),
+  chat: document.getElementById('chat'),
+  chatInput: document.getElementById('chat-input'),
 };
 
 /**
@@ -1097,6 +1102,41 @@ async function boot() {
     resultShown = false;
     hintAt = performance.now() + HINT_DELAY_MS;
     armGoalWatch();
+    dom.chatButton.classList.remove('hidden');
+  };
+
+  // ---- the chat box ----
+
+  const chatOpen = () => !dom.chat.classList.contains('hidden');
+
+  const openChat = () => {
+    dom.chat.classList.remove('hidden');
+    dom.chatButton.setAttribute('aria-expanded', 'true');
+    dom.chatInput.focus();
+  };
+
+  const closeChat = () => {
+    dom.chat.classList.add('hidden');
+    dom.chatButton.setAttribute('aria-expanded', 'false');
+    dom.chatInput.blur?.();
+  };
+
+  /// Says what was typed and gets out of the way. The answer to a command
+  /// arrives in the feed like anything else the room says.
+  const sendChat = () => {
+    const text = dom.chatInput.value.trim();
+    if (!text) {
+      closeChat();
+      return;
+    }
+    // Kept in the box rather than lost, so it can be sent once the room is back.
+    if (client.state !== Link.PLAYING) {
+      hud.logNote('Not connected, so that was not sent', { bad: true });
+      return;
+    }
+    client.say(text);
+    dom.chatInput.value = '';
+    closeChat();
   };
 
   /**
@@ -1199,6 +1239,9 @@ async function boot() {
   const leaveMultiworld = () => {
     client.disconnect();
     hideLink();
+    closeChat();
+    dom.chatInput.value = '';
+    dom.chatButton.classList.add('hidden');
     hud.clearFeed();
     const saved = readSave();
     seed = saved.seed;
@@ -1606,6 +1649,17 @@ async function boot() {
     // pressing it connects. Which means stopping the page from reloading.
     event.preventDefault();
     joinMultiworld();
+  });
+  dom.chatButton.addEventListener('click', () => (chatOpen() ? closeChat() : openChat()));
+  dom.chat.addEventListener('submit', (event) => {
+    event.preventDefault();
+    sendChat();
+  });
+  dom.chatInput.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') {
+      closeChat();
+      dom.chatButton.focus();
+    }
   });
   dom.connectBack.addEventListener('click', () => {
     client.disconnect();

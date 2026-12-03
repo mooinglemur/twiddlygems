@@ -33,7 +33,18 @@
     <div id="score-marks" class="hidden" role="dialog" aria-label="What this level can be beaten to"></div>
   </header>
 
-  <ul id="objectives" aria-label="Level objectives"></ul>
+  <div id="goal-row">
+    <ul id="objectives" aria-label="Level objectives"></ul>
+    <!-- Talking to the room, which is also how its commands are typed. Only in
+         a multiworld, and only a button until it is asked for. -->
+    <button id="chat-button" class="icon-button hidden" type="button" aria-label="Chat"
+            aria-expanded="false" aria-controls="chat">&#128172;</button>
+    <form id="chat" class="hidden" autocomplete="off">
+      <input id="chat-input" type="text" enterkeyhint="send" aria-label="Message or command"
+             placeholder="Say something, or !hint">
+      <button id="chat-send" class="primary" type="submit">Send</button>
+    </form>
+  </div>
 
   <ul id="feed" aria-label="Items" aria-live="polite"></ul>
 
