@@ -3260,6 +3260,10 @@ function backToBoard() {
   // The chat box: a button until it is asked for, then a line to type in.
   const said = () => socket.ofKind('Say').map((packet) => packet.text);
   assert.ok(!chatButton.classList.contains('hidden'), 'a multiworld has no way to talk to the room');
+  assert.ok(
+    elements.get('goal-row').classList.contains('with-chat'),
+    'the goals were not told to make room for the chat button',
+  );
   assert.ok(chat.classList.contains('hidden'), 'the chat box was open before anyone asked for it');
   dispatch('chat-button', 'click');
   assert.ok(!chat.classList.contains('hidden'), 'the chat button did not open the chat box');
@@ -3432,6 +3436,10 @@ function backToBoard() {
   dispatch('levels-button', 'click', {});
   click(overlayButton('Quit game'), 'the levels menu has no way out of the room');
   assert.ok(chatButton.classList.contains('hidden'), 'leaving the room left the chat button behind');
+  assert.ok(
+    !elements.get('goal-row').classList.contains('with-chat'),
+    'leaving the room left the goals squeezed for a button that is gone',
+  );
   assert.ok(chat.classList.contains('hidden'), 'leaving the room left the chat box open');
 }
 

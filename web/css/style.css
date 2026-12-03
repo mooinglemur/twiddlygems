@@ -399,6 +399,11 @@ html, body {
   min-height: 44px;
 }
 .objective.met { border-color: var(--ok); }
+/* Four chips fill a phone's row on their own, so they give up some padding to
+   keep the chat button on the same line rather than wrapping under it. */
+@media (max-width: 520px) {
+  .with-chat .objective { padding: 4px 8px; gap: 6px; }
+}
 .objective-art { display: block; flex: 0 0 auto; }
 /* Tabular numerals so every digit is the same width, which is what lets the
    chip reserve its room in `ch`; centered so what is left sits in the middle

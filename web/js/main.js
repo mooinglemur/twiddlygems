@@ -215,6 +215,7 @@ const dom = {
   volumeMute: document.getElementById('volume-mute'),
   volumeSlider: document.getElementById('volume-slider'),
   fastForward: document.getElementById('fast-forward'),
+  goalRow: document.getElementById('goal-row'),
   chatButton: document.getElementById('chat-button'),
   chat: document.getElementById('chat'),
   chatInput: document.getElementById('chat-input'),
@@ -1103,6 +1104,7 @@ async function boot() {
     hintAt = performance.now() + HINT_DELAY_MS;
     armGoalWatch();
     dom.chatButton.classList.remove('hidden');
+    dom.goalRow.classList.add('with-chat');
   };
 
   // ---- the chat box ----
@@ -1242,6 +1244,7 @@ async function boot() {
     closeChat();
     dom.chatInput.value = '';
     dom.chatButton.classList.add('hidden');
+    dom.goalRow.classList.remove('with-chat');
     hud.clearFeed();
     const saved = readSave();
     seed = saved.seed;
