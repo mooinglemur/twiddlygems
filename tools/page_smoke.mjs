@@ -991,6 +991,10 @@ assert.equal(elements.get('score').textContent, '0', 'restarting did not reset t
     !rowNamed('Haptic feedback'),
     'a device with no vibration API was offered a switch for it anyway',
   );
+  assert.ok(
+    !rowNamed('Only my items in the feed'),
+    'a solo run was offered a switch for filtering the room it is not in',
+  );
 
   // On by default, and turning it off is written down at once rather than on
   // the way out.
