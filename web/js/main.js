@@ -297,15 +297,22 @@ const FAST_FORWARD_SOUNDS = new Set(['fanfare', 'boom']);
 /// offered them and one who does not want them will go and say so. Haptics
 /// off, because a phone buzzing without being asked is a surprise, and this
 /// one fires on every swap rather than once in a while.
-const SETTING_DEFAULTS = { hints: true, haptics: false };
+const SETTING_DEFAULTS = { hints: true, haptics: false, onlyMine: false };
 
-/// The settings menu's rows. Only offered where the device can honor them.
+/// The settings menu's rows. Only offered where the device can honor them,
+/// and a `multiworld` row only in a room.
 const SETTING_CHOICES = [
   { key: 'hints', label: 'Hints', hint: 'Shows a move if you pause for a few seconds' },
   {
     key: 'haptics',
     label: 'Haptic feedback',
     hint: 'A small click when gems swap, if supported by your device'
+  },
+  {
+    key: 'onlyMine',
+    label: 'Only my items in the feed',
+    hint: 'Hides what the rest of the room finds and sends each other',
+    multiworld: true,
   },
 ];
 
@@ -849,6 +856,9 @@ async function boot() {
     if (mode !== 'multiworld' || !WORTH_SAYING.has(message.type)) {
       return;
     }
+    if (settings.onlyMine && !message.ours) {
+      return;
+    }
     hud.logParts(message.parts);
     // The same chime a solo find gets, and only for the ones that are ours:
     // a busy room would otherwise be a metronome.
@@ -1049,9 +1059,30 @@ async function boot() {
     }
   };
 
+  /// The feed mode the player was last told about, so a change is announced
+  /// once on the way back to the board however many times it was toggled.
+  let feedModeSaid = false;
+
+  /// Says in the feed which mode it is in, if that is not what it last said.
+  const sayFeedMode = () => {
+    if (mode !== 'multiworld' || settings.onlyMine === feedModeSaid) {
+      return;
+    }
+    feedModeSaid = settings.onlyMine;
+    hud.logNote(
+      settings.onlyMine
+        ? 'The feed is showing only your items'
+        : 'The feed is showing everything in the room',
+    );
+  };
+
   /// The handshake finished, so there is a run to play.
   const startMultiworld = () => {
     mode = 'multiworld';
+    // The unfiltered feed is what anyone expects, so only the filter is
+    // announced on the way in.
+    feedModeSaid = false;
+    sayFeedMode();
     hud.hideConnect();
     dom.title.classList.add('hidden');
     dom.app.removeAttribute('aria-hidden');
@@ -1321,8 +1352,12 @@ async function boot() {
         if (engine.loadLevel(index)) {
           onLevelChanged();
         }
+        sayFeedMode();
       },
-      onClose: () => hud.hideOverlay(),
+      onClose: () => {
+        hud.hideOverlay();
+        sayFeedMode();
+      },
       // Leaving a room is not the same as throwing a solo run away, so it is
       // not asked about: the room keeps every item and every check, going back
       // is a reconnect, and the solo save underneath was never touched. The
@@ -1354,8 +1389,11 @@ async function boot() {
   const openSettings = () => {
     hud.showSettings(
       // Only what this device can actually do. A phone that cannot buzz is not
-      // shown a switch for buzzing.
-      SETTING_CHOICES.filter((choice) => choice.key !== 'haptics' || canBuzz()).map((choice) => ({
+      // shown a switch for buzzing, and solo is not shown the room's feed.
+      SETTING_CHOICES.filter(
+        (choice) =>
+          (choice.key !== 'haptics' || canBuzz()) && (!choice.multiworld || mode === 'multiworld'),
+      ).map((choice) => ({
         ...choice,
         on: settings[choice.key],
       })),

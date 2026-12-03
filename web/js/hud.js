@@ -1210,6 +1210,19 @@ export class Hud {
     dom.feed.scrollTop = dom.feed.scrollHeight;
   }
 
+  /** A line from the game itself about the feed, in green so it stands out. */
+  logNote(text) {
+    const { dom } = this;
+    const line = document.createElement('li');
+    line.className = 'note';
+    line.textContent = text;
+    dom.feed.append(line);
+    while (dom.feed.children.length > FEED_LIMIT) {
+      dom.feed.children[0].remove();
+    }
+    dom.feed.scrollTop = dom.feed.scrollHeight;
+  }
+
   /** Empties the feed, for a run that is starting over. */
   clearFeed() {
     this.dom.feed.replaceChildren();

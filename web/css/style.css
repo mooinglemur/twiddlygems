@@ -516,6 +516,7 @@ button[disabled] { opacity: 0.4; cursor: default; }
 #feed .what.filler { color: #00eeee; }
 #feed .what.trap { color: #fa8072; }
 #feed .where { opacity: 0.7; }
+#feed .note { color: var(--ok); font-weight: 700; }
 
 @media (min-width: 640px) {
   #feed { --feed-lines: 4; font-size: 0.82rem; }

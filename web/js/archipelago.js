@@ -997,7 +997,11 @@ export class ArchipelagoClient {
       text: parts.map((part) => part.text).join(''),
       // Whether this one is about us, which is what decides if it belongs in a
       // feed of what this run is doing or in the room's chatter.
-      ours: packet.receiving === this.slot || packet.item?.player === this.slot,
+      // `slot` is who a join, a goal, a release or a chat line is about.
+      ours:
+        packet.receiving === this.slot ||
+        packet.item?.player === this.slot ||
+        packet.slot === this.slot,
       mine: packet.receiving === this.slot,
       // In this game's own numbering, for the page to ask the engine what it
       // was. Only an item arriving carries one; a chat line or a join has no
