@@ -312,10 +312,12 @@ class TwiddlyGemsWorld(World):
             count = self._count(item)
             for copy in range(count):
                 made = self.create_item(item["name"])
-                # A spare level unlock, past what opens the whole ladder, opens
-                # nothing the rules ask for, so it is useful, not progression.
+                # A spare level unlock, past what opens the whole ladder, still
+                # counts in logic, since in play any copy opens a level, but is
+                # not worth pulling earlier. Still progression, so a tracker
+                # rebuilding items by name counts every copy the way logic does.
                 if copy >= self._needed(item, count):
-                    made.classification = ItemClassification.useful
+                    made.classification = ItemClassification.progression_skip_balancing
                 pool.append(made)
         # A world submits as many items as it has locations. The game has more
         # places to look than things to find, which is the shape that leaves

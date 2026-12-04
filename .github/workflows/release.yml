@@ -1,6 +1,6 @@
 # Pushing a v-tag publishes a release.
 #
-#     git tag v0.1.3 && git push github v0.1.3
+#     git tag v0.1.4 && git push github v0.1.4
 #
 # Two files go out with it: the .apworld a host installs, and the player yaml
 # template a player fills in. Both are built here rather than uploaded by hand,

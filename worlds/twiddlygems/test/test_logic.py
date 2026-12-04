@@ -621,13 +621,12 @@ class TestTheLadderOpensByItem(TwiddlyGemsTestBase):
             if name.name == "Progressive Level Unlock"
         ]
         self.assertEqual(len(held), self.world._count(item))
-        # The ladder's own are progression; the spares open nothing the rules
-        # ask for, so they are useful.
-        self.assertEqual(sum(1 for copy in held if copy.advancement), needed)
-        self.assertEqual(
-            sum(1 for copy in held if copy.classification == ItemClassification.useful),
-            len(held) - needed,
-        )
+        # Every copy counts in logic, as every copy opens a level in play, so a
+        # tracker counting them by name agrees with the generator. Only the
+        # spares are left where the fill put them by progression balancing.
+        self.assertTrue(all(copy.advancement for copy in held))
+        skipped = [copy for copy in held if copy.classification & ItemClassification.skip_balancing]
+        self.assertEqual(len(skipped), len(held) - needed)
 
     def test_a_seed_is_still_finishable(self) -> None:
         self.assertBeatable(False)
